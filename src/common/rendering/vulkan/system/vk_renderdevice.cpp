@@ -69,6 +69,7 @@ EXTERN_CVAR(Int, vr_mode)
 #include "vulkan/system/vk_buffer.h"
 #include "engineerrors.h"
 #include "c_dispatch.h"
+#include "texturemanager.h"
 
 FString JitCaptureStackTrace(int framesToSkip, bool includeNativeFrames, int maxFrames = -1);
 
@@ -342,10 +343,10 @@ void VulkanRenderDevice::InitializePeerResources()
 	// after mRenderPassManager - SetFormat() below calls fb->GetRenderPassManager().
 	mVertexData = new FFlatVertexBuffer(this, 1, 1);
 
-	// constructed but not BeginFrame()'d - that's what actually allocates the scene
-	// color/depth images, and needs a real width/height decision (the eventual per-eye
-	// render target size) that doesn't exist yet. safe to construct either way: the ctor
-	// is a no-op until BeginFrame() is called.
+	// constructed but not BeginFrame()'d yet - that allocates the scene color/depth images
+	// and needs the per-eye size, which only exists once an OpenXR session has started (see
+	// SetPeerEyeRenderSize, called from UpdateOpenXRLifecycle). safe to construct either
+	// way: the ctor is a no-op until BeginFrame() is called.
 	mScreenBuffers.reset(new VkRenderBuffers(this));
 	mActiveRenderBuffers = mScreenBuffers.get();
 
@@ -361,6 +362,178 @@ void VulkanRenderDevice::InitializePeerResources()
 	while (!mShaderManager->CompileNextShader()) {}
 }
 
+// decided: the peer renders one eye at the size the OpenXR runtime recommends for that eye
+// (xrEnumerateViewConfigurationViews' recommendedImageRect), same as the primary's eye - no
+// extra scale factor for now; the benchmark step will show whether the peer GPU keeps up.
+// BeginFrame() records image layout barriers into the peer's own draw commands, and the
+// peer has no frame loop of its own yet to submit them, so flush right away (finish=false:
+// no swapchain acquire/present, which the peer doesn't have).
+void VulkanRenderDevice::SetPeerEyeRenderSize(int width, int height)
+{
+	if (!mIsPeerDevice || width <= 0 || height <= 0)
+		return;
+	mScreenBuffers->BeginFrame(width, height, width, height);
+	mCommands->WaitForCommands(false);
+	Printf("dual-GPU: peer render target %dx%d (one eye)\n", width, height);
+}
+
+static float HalfToFloat(uint16_t h)
+{
+	uint32_t sign = (h >> 15) & 1, exp = (h >> 10) & 0x1f, mant = h & 0x3ff;
+	float v;
+	if (exp == 0) v = ldexpf((float)mant, -24);
+	else if (exp == 31) v = mant ? NAN : INFINITY;
+	else v = ldexpf((float)(mant | 0x400), (int)exp - 25);
+	return sign ? -v : v;
+}
+
+// the first real draw on the peer: clear its eye render target to magenta, draw `tex` over
+// the left half with a material the peer owns (its own VkMaterial, binding its own
+// duplicated copy of the texture - not the primary's), then copy the middle row back to
+// the CPU and check both halves. this is the one Apply() end to end that milestone step 3
+// was building toward: pipeline from the peer's compiled shaders, descriptor sets from the
+// peer's managers, vertices from the peer's own FFlatVertexBuffer, all on the second GPU.
+// returns true if the drawn half came back as something other than the clear color and
+// the undrawn half came back as the clear color.
+bool VulkanRenderDevice::DrawPeerTestQuad(FGameTexture *tex)
+{
+	if (!mIsPeerDevice || !tex)
+		return false;
+	int w = mScreenBuffers->GetWidth(), h = mScreenBuffers->GetHeight();
+	if (w <= 0 || h <= 0)
+	{
+		Printf("dual-GPU: peer render target not allocated yet\n");
+		return false;
+	}
+
+	// the primary drives all texture creation (see VkMaterial::GetDescriptorSet's comment):
+	// touching every layer through the primary's own material creates its hardware textures
+	// and eagerly duplicates each one onto the peer, so the peer's material finds them.
+	FMaterial *primaryMat = FMaterial::ValidateTexture(tex, 0);
+	if (!primaryMat)
+		return false;
+	for (int i = 0; i < primaryMat->NumLayers(); i++)
+		primaryMat->GetLayer(i, 0, nullptr, 0);
+	auto material = std::make_unique<VkMaterial>(this, tex, 0);
+
+	// a mini version of the primary's BeginFrame(), just the per-frame resets this draw uses
+	mViewpoints->Clear();
+	mCommands->BeginFrame();
+	mTextureManager->BeginFrame();
+	mRenderState->BeginFrame();
+	mDescriptorSetManager->BeginFrame();
+
+	mSceneClearColor[0] = 1.0f; mSceneClearColor[1] = 0.0f; mSceneClearColor[2] = 1.0f; mSceneClearColor[3] = 1.0f;
+
+	VkImageTransition()
+		.AddImage(&mScreenBuffers->SceneColor, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, false)
+		.Execute(mCommands->GetDrawCommands());
+	SetSceneRenderTarget(false);
+
+	auto &rs = *mRenderState;
+	rs.SetViewport(0, 0, w, h);
+	rs.SetScissor(-1, -1, -1, -1);
+	mViewpoints->Set2D(rs, w, h);
+	rs.EnableDepthTest(false);
+	rs.EnableStencil(false);
+	rs.Clear(CT_Color);
+	rs.SetVertexBuffer(mVertexData);
+	rs.SetRenderStyle(STYLE_Normal);
+	rs.SetTextureMode(TM_NORMAL);
+	rs.EnableTexture(true);
+	rs.EnableFog(false);
+	rs.SetSoftLightLevel(255);
+	rs.SetColor(1, 1, 1, 1);
+	rs.AlphaFunc(Alpha_GEqual, 0.f);
+	rs.SetPeerMaterial(material.get(), CLAMP_XY_NOMIP, 0);
+
+	auto verts = mVertexData->AllocVertices(4);
+	float half = (float)(w / 2);
+	verts.first[0].Set(0, 0, 0, 0, 0);
+	verts.first[1].Set(0, (float)h, 0, 0, 1);
+	verts.first[2].Set(half, 0, 0, 1, 0);
+	verts.first[3].Set(half, (float)h, 0, 1, 1);
+	rs.Draw(DT_TriangleStrip, verts.second, 4);
+	rs.EndRenderPass();
+
+	bool canRead = mScreenBuffers->GetSceneSamples() == VK_SAMPLE_COUNT_1_BIT;
+	std::unique_ptr<VulkanBuffer> staging;
+	if (canRead)
+	{
+		VkImageTransition()
+			.AddImage(&mScreenBuffers->SceneColor, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, false)
+			.Execute(mCommands->GetDrawCommands());
+		staging = BufferBuilder()
+			.Size(w * 8)
+			.Usage(VK_BUFFER_USAGE_TRANSFER_DST_BIT, VMA_MEMORY_USAGE_GPU_TO_CPU)
+			.DebugName("DrawPeerTestQuad")
+			.Create(device.get());
+		VkBufferImageCopy region = {};
+		region.imageOffset.y = h / 2;
+		region.imageExtent.width = w;
+		region.imageExtent.height = 1;
+		region.imageExtent.depth = 1;
+		region.imageSubresource.layerCount = 1;
+		region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+		mCommands->GetDrawCommands()->copyImageToBuffer(mScreenBuffers->SceneColor.Image->image, mScreenBuffers->SceneColor.Layout, staging->buffer, 1, &region);
+		VkImageTransition()
+			.AddImage(&mScreenBuffers->SceneColor, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, false)
+			.Execute(mCommands->GetDrawCommands());
+	}
+
+	mRenderState->EndFrame();
+	mCommands->WaitForCommands(false);
+	mRenderState->BeginFrame(); // drops the render state's pointer to the material below
+	material.reset();
+
+	if (!canRead)
+	{
+		Printf("dual-GPU: peer draw submitted, but the scene target is multisampled so it can't be read back directly (set gl_multisample 1 to check pixels)\n");
+		return true;
+	}
+
+	uint16_t *row = (uint16_t*)staging->Map(0, w * 8);
+	auto px = [&](int x, float out[4]) { for (int c = 0; c < 4; c++) out[c] = HalfToFloat(row[x * 4 + c]); };
+	float drawn[4], cleared[4];
+	px(w / 4, drawn);
+	px(w * 3 / 4, cleared);
+	staging->Unmap();
+
+	auto isMagenta = [](const float c[4]) { return fabsf(c[0] - 1) < 0.01f && fabsf(c[1]) < 0.01f && fabsf(c[2] - 1) < 0.01f; };
+	bool ok = !isMagenta(drawn) && isMagenta(cleared);
+	Printf("dual-GPU: peer draw %s - drawn half (%.3f %.3f %.3f %.3f), cleared half (%.3f %.3f %.3f %.3f)\n",
+		ok ? "OK" : "FAILED", drawn[0], drawn[1], drawn[2], drawn[3], cleared[0], cleared[1], cleared[2], cleared[3]);
+	return ok;
+}
+
+// vr_peer_drawtest [texture] [size]: runs DrawPeerTestQuad on the peer. without an OpenXR
+// session (no headset) the peer's eye target isn't allocated, so it allocates one at
+// `size` x `size` (default 512) first.
+CCMD(vr_peer_drawtest)
+{
+	auto fb = dynamic_cast<VulkanRenderDevice*>(screen);
+	auto peer = fb ? fb->GetPeerDevice() : nullptr;
+	if (!peer)
+	{
+		Printf("dual-GPU: no peer device (single GPU, or the peer failed to build)\n");
+		return;
+	}
+	const char *name = argv.argc() > 1 ? argv[1] : "TITLEPIC";
+	FTextureID id = TexMan.CheckForTexture(name, ETextureType::Any);
+	FGameTexture *tex = id.isValid() ? TexMan.GetGameTexture(id) : nullptr;
+	if (!tex)
+	{
+		Printf("dual-GPU: no texture named %s\n", name);
+		return;
+	}
+	if (peer->GetBuffers()->GetWidth() <= 0)
+	{
+		int size = argv.argc() > 2 ? atoi(argv[2]) : 512;
+		peer->SetPeerEyeRenderSize(size, size);
+	}
+	peer->DrawPeerTestQuad(tex);
+}
+
 static void UpdateOpenXRLifecycle(VulkanRenderDevice *device)
 {
 	// tracks vr_mode across frames so this only fires on the actual transition, not every
@@ -370,7 +543,13 @@ static void UpdateOpenXRLifecycle(VulkanRenderDevice *device)
 	bool isOpenXR = (vr_mode == VR_OPENXR);
 
 	if (isOpenXR && !wasOpenXR)
-		DGpuOpenXRSession::Get().Init(device); // failure is fine, IsActive() just stays false
+	{
+		auto &xr = DGpuOpenXRSession::Get();
+		int eyeWidth = 0, eyeHeight = 0;
+		// failure is fine, IsActive() just stays false
+		if (xr.Init(device) && device->GetPeerDevice() && xr.GetEyeRenderSize(eyeWidth, eyeHeight))
+			device->GetPeerDevice()->SetPeerEyeRenderSize(eyeWidth, eyeHeight);
+	}
 	else if (!isOpenXR && wasOpenXR)
 		DGpuOpenXRSession::Get().Shutdown();
 

@@ -60,6 +60,11 @@ public:
 	// lean init for an offscreen peer device - see the .cpp for why it can't just reuse
 	// InitializeState().
 	void InitializePeerResources();
+	// peer only: allocates its scene render target at one eye's size (see the .cpp)
+	void SetPeerEyeRenderSize(int width, int height);
+	// peer only: one real textured draw into the peer's render target, read back to prove
+	// it landed - see the .cpp and the vr_peer_drawtest console command.
+	bool DrawPeerTestQuad(FGameTexture *tex);
 	// the secondary GPU's device, if this machine has one and it built successfully -
 	// null otherwise (single-GPU machine, or the peer failed to construct). only ever
 	// set on the primary; a peer never has a peer of its own.

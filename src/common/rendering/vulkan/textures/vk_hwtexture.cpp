@@ -302,7 +302,8 @@ void VkHardwareTexture::CreateWipeTexture(int w, int h, const char *name)
 
 /////////////////////////////////////////////////////////////////////////////
 
-VkMaterial::VkMaterial(VulkanRenderDevice* fb, FGameTexture* tex, int scaleflags) : FMaterial(tex, scaleflags), fb(fb)
+// only the primary's materials register on the texture - see FMaterial's constructor
+VkMaterial::VkMaterial(VulkanRenderDevice* fb, FGameTexture* tex, int scaleflags) : FMaterial(tex, scaleflags, fb->GetDeviceIndex() == 0), fb(fb)
 {
 	fb->GetDescriptorSetManager()->AddMaterial(this);
 }

@@ -34,7 +34,11 @@ public:
 
 	FGameTexture *sourcetex;	// the owning texture. 
 
-	FMaterial(FGameTexture *tex, int scaleflags);
+	// registerOnTexture=false is for a dual-GPU peer's own material: tex->Material[] is the
+	// one slot every FGameTexture-based SetMaterial() resolves through, and it belongs to the
+	// primary - a peer material registering itself there would replace the primary's (and
+	// leave a dangling pointer behind once the peer's copy is deleted).
+	FMaterial(FGameTexture *tex, int scaleflags, bool registerOnTexture = true);
 	virtual ~FMaterial();
 	int GetLayerFlags() const { return mLayerFlags; }
 	int GetShaderIndex() const { return mShaderIndex; }

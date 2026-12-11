@@ -47,7 +47,7 @@ void FMaterial::SetLayerCallback(IHardwareTexture* (*cb)(int layer, int translat
 //
 //===========================================================================
 
-FMaterial::FMaterial(FGameTexture * tx, int scaleflags)
+FMaterial::FMaterial(FGameTexture * tx, int scaleflags, bool registerOnTexture)
 {
 	mShaderIndex = SHADER_Default;
 	sourcetex = tx;
@@ -151,7 +151,7 @@ FMaterial::FMaterial(FGameTexture * tx, int scaleflags)
 	mScaleFlags = scaleflags;
 
 	mTextureLayers.ShrinkToFit();
-	tx->Material[scaleflags] = this;
+	if (registerOnTexture) tx->Material[scaleflags] = this;
 	if (tx->isHardwareCanvas()) tx->SetTranslucent(false);
 }
 
