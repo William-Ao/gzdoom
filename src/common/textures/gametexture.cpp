@@ -112,6 +112,11 @@ FGameTexture::~FGameTexture()
 		if (mat != nullptr) delete mat;
 		mat = nullptr;
 	}
+	for (auto &mat : PeerMaterial)
+	{
+		if (mat != nullptr) delete mat;
+		mat = nullptr;
+	}
 
 }
 
@@ -424,6 +429,7 @@ void FGameTexture::CleanHardwareData(bool full)
 {
 	if (full) Base->CleanHardwareTextures();
 	for (auto mat : Material) if (mat) mat->DeleteDescriptors();
+	for (auto mat : PeerMaterial) if (mat) mat->DeleteDescriptors();
 }
 
 

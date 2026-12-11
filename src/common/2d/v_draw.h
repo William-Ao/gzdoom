@@ -338,3 +338,7 @@ public:
 
 void Draw2D(F2DDrawer* drawer, FRenderState& state);
 void Draw2D(F2DDrawer* drawer, FRenderState& state, int x, int y, int width, int height);
+class DFrameBuffer;
+// renders onto `fb` instead of the global screen (the dual-GPU peer re-renders the
+// primary's 2D layer this way). `state` must belong to `fb`.
+void Draw2D(F2DDrawer* drawer, FRenderState& state, int x, int y, int width, int height, DFrameBuffer* fb);

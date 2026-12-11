@@ -185,6 +185,12 @@ void VkDescriptorSetManager::AddMaterial(VkMaterial* texture)
 	texture->it = Materials.insert(Materials.end(), texture);
 }
 
+void VkDescriptorSetManager::DeleteMaterials()
+{
+	while (!Materials.empty())
+		delete Materials.back(); // ~VkMaterial -> RemoveMaterial erases it from the list
+}
+
 void VkDescriptorSetManager::RemoveMaterial(VkMaterial* texture)
 {
 	texture->DeleteDescriptors();

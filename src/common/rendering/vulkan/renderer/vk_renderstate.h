@@ -45,21 +45,6 @@ public:
 	void EnableDrawBuffers(int count, bool apply) override;
 
 	void BeginFrame();
-	// dual-GPU bridge: FRenderState's SetMaterial(FMaterial*, ...) overload is private
-	// (everything else goes through the FGameTexture overload, which always resolves the
-	// primary's material via FGameTexture::Material[]). the peer needs to bind a material it
-	// owns itself, so this does the same field updates that private overload does.
-	void SetPeerMaterial(FMaterial *mat, int clampmode, int translation)
-	{
-		mMaterial.mMaterial = mat;
-		mMaterial.mClampMode = clampmode;
-		mMaterial.mTranslation = translation;
-		mMaterial.mOverrideShader = -1;
-		mMaterial.mChanged = true;
-		mTextureModeFlags = mat->GetLayerFlags();
-		auto scale = mat->GetDetailScale();
-		mStreamData.uDetailParms = { scale.X, scale.Y, 2, 0 };
-	}
 	void SetRenderTarget(VkTextureImage *image, VulkanImageView *depthStencilView, int width, int height, VkFormat Format, VkSampleCountFlagBits samples);
 	void Bind(int bindingpoint, uint32_t offset);
 	void EndRenderPass();

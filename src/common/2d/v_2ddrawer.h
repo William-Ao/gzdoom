@@ -338,6 +338,7 @@ class F2DVertexBuffer
 public:
 
 	F2DVertexBuffer();
+	explicit F2DVertexBuffer(class DFrameBuffer *fb);
 
 	~F2DVertexBuffer()
 	{

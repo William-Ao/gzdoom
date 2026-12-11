@@ -227,6 +227,9 @@ public:
 	// this device, so a backend with a peer device can eagerly duplicate the same upload
 	// onto it. no-op by default - only the Vulkan backend currently has a concept of a peer.
 	virtual void DuplicateTextureToPeer(FTexture *tex, int translation, int scaleflags) {}
+	// which per-device slot this framebuffer's textures and materials use - 0 unless this
+	// is a dual-GPU peer (see VulkanRenderDevice).
+	virtual int GetDeviceIndex() const { return 0; }
 	virtual void PrecacheMaterial(FMaterial *mat, int translation) {}
 	virtual FMaterial* CreateMaterial(FGameTexture* tex, int scaleflags);
 	virtual void BeginFrame() {}

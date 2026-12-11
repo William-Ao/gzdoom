@@ -44,6 +44,7 @@ EXTERN_CVAR(Bool, r_skipmats)
 
 VkRenderState::VkRenderState(VulkanRenderDevice* fb) : fb(fb), mStreamBufferWriter(fb), mMatrixBufferWriter(fb)
 {
+	mOwnerFB = fb;
 	Reset();
 }
 

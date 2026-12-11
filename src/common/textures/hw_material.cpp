@@ -47,7 +47,7 @@ void FMaterial::SetLayerCallback(IHardwareTexture* (*cb)(int layer, int translat
 //
 //===========================================================================
 
-FMaterial::FMaterial(FGameTexture * tx, int scaleflags, bool registerOnTexture)
+FMaterial::FMaterial(FGameTexture * tx, int scaleflags, int device)
 {
 	mShaderIndex = SHADER_Default;
 	sourcetex = tx;
@@ -151,7 +151,8 @@ FMaterial::FMaterial(FGameTexture * tx, int scaleflags, bool registerOnTexture)
 	mScaleFlags = scaleflags;
 
 	mTextureLayers.ShrinkToFit();
-	if (registerOnTexture) tx->Material[scaleflags] = this;
+	mDevice = device;
+	tx->MaterialSlot(device, scaleflags) = this;
 	if (tx->isHardwareCanvas()) tx->SetTranslucent(false);
 }
 
@@ -163,6 +164,10 @@ FMaterial::FMaterial(FGameTexture * tx, int scaleflags, bool registerOnTexture)
 
 FMaterial::~FMaterial()
 {
+	// a peer's materials are deleted when the peer device goes away, long before their
+	// texture is - don't leave the texture pointing at freed memory.
+	auto& slot = sourcetex->MaterialSlot(mDevice, mScaleFlags);
+	if (slot == this) slot = nullptr;
 }
 
 
@@ -201,17 +206,18 @@ IHardwareTexture* FMaterial::GetLayer(int i, int translation, MaterialLayerInfo*
 //
 //==========================================================================
 
-FMaterial * FMaterial::ValidateTexture(FGameTexture * gtex, int scaleflags, bool create)
+FMaterial * FMaterial::ValidateTexture(FGameTexture * gtex, int scaleflags, bool create, DFrameBuffer *fb)
 {
 	if (gtex && gtex->isValid())
 	{
+		if (!fb) fb = screen;
 		if (scaleflags & CTF_Indexed) scaleflags = CTF_Indexed;
 		if (!gtex->expandSprites()) scaleflags &= ~CTF_Expand;
 
-		FMaterial *hwtex = gtex->Material[scaleflags];
+		FMaterial *hwtex = gtex->MaterialSlot(fb->GetDeviceIndex(), scaleflags);
 		if (hwtex == NULL && create)
 		{
-			hwtex = screen->CreateMaterial(gtex, scaleflags);
+			hwtex = fb->CreateMaterial(gtex, scaleflags);
 		}
 		return hwtex;
 	}

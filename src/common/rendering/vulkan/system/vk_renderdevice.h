@@ -65,6 +65,11 @@ public:
 	// peer only: one real textured draw into the peer's render target, read back to prove
 	// it landed - see the .cpp and the vr_peer_drawtest console command.
 	bool DrawPeerTestQuad(FGameTexture *tex);
+	// peer only: re-renders the primary's finished 2D layer for this frame into the peer's
+	// render target and writes it to `pngPath` - see the .cpp and vr_peer_draw2d.
+	bool DrawPeer2D(F2DDrawer *drawer, const char *pngPath);
+	// set by vr_peer_draw2d; the primary runs DrawPeer2D at the end of its next frame
+	FString mPeer2DRequest;
 	// the secondary GPU's device, if this machine has one and it built successfully -
 	// null otherwise (single-GPU machine, or the peer failed to construct). only ever
 	// set on the primary; a peer never has a peer of its own.
@@ -73,7 +78,7 @@ public:
 	// primary, 1 for the peer. lets device-generic code (FMaterial::GetLayer and friends)
 	// index the right per-device copy without needing to know about VulkanRenderDevice at
 	// all - it just asks whichever fb it has for its index.
-	int GetDeviceIndex() const { return mIsPeerDevice ? 1 : 0; }
+	int GetDeviceIndex() const override { return mIsPeerDevice ? 1 : 0; }
 	bool CompileNextShader() override;
 	void PrecacheMaterial(FMaterial *mat, int translation) override;
 	void UpdatePalette() override;

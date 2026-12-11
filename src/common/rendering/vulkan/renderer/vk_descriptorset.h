@@ -37,6 +37,10 @@ public:
 
 	void AddMaterial(VkMaterial* texture);
 	void RemoveMaterial(VkMaterial* texture);
+	// dual-GPU peer teardown: frees every material this device owns (their textures'
+	// peer slots are cleared by ~FMaterial). the primary's belong to their textures.
+	void DeleteMaterials();
+	size_t MaterialCount() const { return Materials.size(); }
 
 private:
 	void CreateHWBufferSetLayout();

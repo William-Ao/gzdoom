@@ -7,6 +7,7 @@
 
 struct FRemapTable;
 class IHardwareTexture;
+class DFrameBuffer;
 
 struct MaterialLayerInfo
 {
@@ -28,17 +29,18 @@ class FMaterial
 	int mShaderIndex;
 	int mLayerFlags = 0;
 	int mScaleFlags;
+	int mDevice = 0;
 
 public:
 	static void SetLayerCallback(IHardwareTexture* (*layercallback)(int layer, int translation));
 
 	FGameTexture *sourcetex;	// the owning texture. 
 
-	// registerOnTexture=false is for a dual-GPU peer's own material: tex->Material[] is the
-	// one slot every FGameTexture-based SetMaterial() resolves through, and it belongs to the
-	// primary - a peer material registering itself there would replace the primary's (and
-	// leave a dangling pointer behind once the peer's copy is deleted).
-	FMaterial(FGameTexture *tex, int scaleflags, bool registerOnTexture = true);
+	// `device` picks which of the texture's material slots this one registers in (see
+	// FGameTexture::MaterialSlot): 0 for the primary, 1 for a dual-GPU peer's own material.
+	// a peer material must never land in the primary's slot - it would replace the
+	// primary's, and leave a dangling pointer behind once the peer's copy is deleted.
+	FMaterial(FGameTexture *tex, int scaleflags, int device = 0);
 	virtual ~FMaterial();
 	int GetLayerFlags() const { return mLayerFlags; }
 	int GetShaderIndex() const { return mShaderIndex; }
@@ -75,7 +77,9 @@ public:
 	IHardwareTexture *GetLayer(int i, int translation, MaterialLayerInfo **pLayer = nullptr, int device = 0) const;
 
 
-	static FMaterial *ValidateTexture(FGameTexture * tex, int scaleflags, bool create = true);
+	// fb picks the device (and so the slot) the material belongs to; null means the
+	// global screen, i.e. the primary.
+	static FMaterial *ValidateTexture(FGameTexture * tex, int scaleflags, bool create = true, DFrameBuffer *fb = nullptr);
 	const TArray<MaterialLayerInfo> &GetLayerArray() const
 	{
 		return mTextureLayers;

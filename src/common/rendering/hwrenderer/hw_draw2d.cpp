@@ -60,10 +60,20 @@ void Draw2D(F2DDrawer* drawer, FRenderState& state)
 
 void Draw2D(F2DDrawer* drawer, FRenderState& state, int x, int y, int width, int height)
 {
+	Draw2D(drawer, state, x, y, width, height, screen);
+}
+
+void Draw2D(F2DDrawer* drawer, FRenderState& state, int x, int y, int width, int height, DFrameBuffer* fb)
+{
 	twoD.Clock();
+	// a second framebuffer re-rendering a drawer the primary already drew this frame
+	// (the dual-GPU peer). shape2D commands are skipped there: their vertex buffers live
+	// on the primary's device, and drawing one also resets the drawer's shape bookkeeping,
+	// which the primary's own pass has already done.
+	const bool secondaryPass = fb != screen;
 
 	state.SetViewport(x, y, width, height);
-	screen->mViewpoints->Set2D(state, drawer->GetWidth(), drawer->GetHeight());
+	fb->mViewpoints->Set2D(state, drawer->GetWidth(), drawer->GetHeight());
 
 	state.EnableStencil(false);
 	state.SetStencil(0, SOP_Keep, SF_AllOn);
@@ -92,7 +102,7 @@ void Draw2D(F2DDrawer* drawer, FRenderState& state, int x, int y, int width, int
 			std::swap(v.color0.r, v.color0.b);
 		}
 	}
-	F2DVertexBuffer vb;
+	F2DVertexBuffer vb(fb);
 	vb.UploadData(&vertices[0], vertices.Size(), &indices[0], indices.Size());
 	state.SetVertexBuffer(&vb);
 	state.EnableFog(false);
@@ -115,6 +125,8 @@ void Draw2D(F2DDrawer* drawer, FRenderState& state, int x, int y, int width, int
 			}
 			continue;
 		}
+		if (secondaryPass && cmd.shape2DBufInfo != nullptr)
+			continue;
 
 		state.SetRenderStyle(cmd.mRenderStyle);
 		state.EnableBrightmap(!(cmd.mRenderStyle.Flags & STYLEF_ColorIsFixed));
@@ -128,10 +140,10 @@ void Draw2D(F2DDrawer* drawer, FRenderState& state, int x, int y, int width, int
 		{
 			// scissor test doesn't use the current viewport for the coordinates, so use real screen coordinates
 			// Note that the origin here is the lower left corner!
-			sciX = screen->ScreenToWindowX(cmd.mScissor[0]);
-			sciY = screen->ScreenToWindowY(cmd.mScissor[3]);
-			sciW = screen->ScreenToWindowX(cmd.mScissor[2]) - sciX;
-			sciH = screen->ScreenToWindowY(cmd.mScissor[1]) - sciY;
+			sciX = fb->ScreenToWindowX(cmd.mScissor[0]);
+			sciY = fb->ScreenToWindowY(cmd.mScissor[3]);
+			sciW = fb->ScreenToWindowX(cmd.mScissor[2]) - sciX;
+			sciH = fb->ScreenToWindowY(cmd.mScissor[1]) - sciY;
 			// If coordinates turn out negative, clip to sceen here to avoid undefined behavior. 
 			if (sciX < 0) sciW += sciX, sciX = 0;
 			if (sciY < 0) sciH += sciY, sciY = 0;
@@ -251,7 +263,7 @@ void Draw2D(F2DDrawer* drawer, FRenderState& state, int x, int y, int width, int
 	state.SetScissor(-1, -1, -1, -1);
 
 	state.SetRenderStyle(STYLE_Translucent);
-	state.SetVertexBuffer(screen->mVertexData);
+	state.SetVertexBuffer(fb->mVertexData);
 	state.EnableStencil(false);
 	state.SetStencil(0, SOP_Keep, SF_AllOn);
 	state.EnableTexture(true);

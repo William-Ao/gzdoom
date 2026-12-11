@@ -102,6 +102,9 @@ class FGameTexture
 
 	ISoftwareTexture* SoftwareTexture = nullptr;
 	FMaterial* Material[5] = {  };
+	// the dual-GPU peer's own materials, same indexing as Material[]. kept apart so the
+	// primary's slot never points at a material whose descriptors live on the other GPU.
+	FMaterial* PeerMaterial[5] = {  };
 
 	// Material properties
 	FVector2 detailScale = { 1.f, 1.f };
@@ -207,6 +210,11 @@ public:
 	FMaterial* GetMaterial(int num)
 	{
 		return Material[num];
+	}
+	// device 0 = the primary (Material[]), 1 = the dual-GPU peer (PeerMaterial[])
+	FMaterial*& MaterialSlot(int device, int scaleflags)
+	{
+		return device == 0 ? Material[scaleflags] : PeerMaterial[scaleflags];
 	}
 
 	int GetShaderIndex() const { return shaderindex; }

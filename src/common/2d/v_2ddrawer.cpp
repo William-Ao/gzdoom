@@ -1218,10 +1218,14 @@ void F2DDrawer::OnFrameDone()
 	buffersToDestroy.Clear();
 }
 
-F2DVertexBuffer::F2DVertexBuffer()
+F2DVertexBuffer::F2DVertexBuffer() : F2DVertexBuffer(screen)
 {
-	mVertexBuffer = screen->CreateVertexBuffer();
-	mIndexBuffer = screen->CreateIndexBuffer();
+}
+
+F2DVertexBuffer::F2DVertexBuffer(DFrameBuffer *fb)
+{
+	mVertexBuffer = fb->CreateVertexBuffer();
+	mIndexBuffer = fb->CreateIndexBuffer();
 
 	static const FVertexBufferAttribute format[] = {
 		{ 0, VATTR_VERTEX, VFmt_Float3, (int)myoffsetof(F2DDrawer::TwoDVertex, x) },

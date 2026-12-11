@@ -303,7 +303,7 @@ void VkHardwareTexture::CreateWipeTexture(int w, int h, const char *name)
 /////////////////////////////////////////////////////////////////////////////
 
 // only the primary's materials register on the texture - see FMaterial's constructor
-VkMaterial::VkMaterial(VulkanRenderDevice* fb, FGameTexture* tex, int scaleflags) : FMaterial(tex, scaleflags, fb->GetDeviceIndex() == 0), fb(fb)
+VkMaterial::VkMaterial(VulkanRenderDevice* fb, FGameTexture* tex, int scaleflags) : FMaterial(tex, scaleflags, fb->GetDeviceIndex()), fb(fb)
 {
 	fb->GetDescriptorSetManager()->AddMaterial(this);
 }
@@ -329,12 +329,20 @@ void VkMaterial::DeleteDescriptors()
 
 VulkanDescriptorSet* VkMaterial::GetDescriptorSet(const FMaterialState& state)
 {
-	// relies on the primary having already needed (and so eagerly duplicated, see
-	// DuplicateTextureToPeer) every one of this material's texture layers before a
-	// peer-owned material ever gets this far - true today since the primary drives all
-	// texture creation and the peer only ever mirrors it, but worth restating if that
-	// ever stops being a one-way relationship: a layer the peer needs that the primary
-	// never touched would come back null here and crash on the GetImage() call below.
+	// a peer only ever mirrors textures the primary created (FTexture::GetHardwareTexture
+	// creates on device 0 and DuplicateTextureToPeer copies across). the primary may never
+	// have needed this exact layer/translation itself, so ask it for each one first - that
+	// creates and duplicates whatever's missing, and the lookups below then find the peer's
+	// copies. indexed (palette) materials are still primary-only: their extra layers come
+	// from a layer callback that knows nothing about devices.
+	int device = fb->GetDeviceIndex();
+	if (device != 0)
+	{
+		GetLayer(0, state.mTranslation, nullptr, 0);
+		for (int i = 1; i < NumLayers(); i++)
+			GetLayer(i, 0, nullptr, 0);
+	}
+
 	auto base = Source();
 	int clampmode = state.mClampMode;
 	int translation = state.mTranslation;
@@ -355,11 +363,8 @@ VulkanDescriptorSet* VkMaterial::GetDescriptorSet(const FMaterialState& state)
 
 	VulkanSampler* sampler = fb->GetSamplerManager()->Get(clampmode);
 
-	// which device's copy of each layer's hardware texture to bind - the primary's (0) or,
-	// for a material that belongs to the dual-GPU peer, its own duplicated copy (1). without
-	// this every material would silently bind the primary's textures regardless of which
-	// device actually owns the material.
-	int device = fb->GetDeviceIndex();
+	// `device` (above) also picks which copy of each layer's hardware texture gets bound -
+	// without it every material would bind the primary's textures, whichever device owns it.
 
 	WriteDescriptors update;
 	MaterialLayerInfo *layer;

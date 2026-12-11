@@ -238,6 +238,9 @@ protected:
 	FRenderStyle mRenderStyle;
 
 	FMaterialState mMaterial;
+	// the framebuffer this state draws for; null means the global screen. a dual-GPU peer's
+	// render state sets it so texture-based SetMaterial() picks the peer's own materials.
+	DFrameBuffer *mOwnerFB = nullptr;
 	FDepthBiasState mBias;
 
 	IVertexBuffer *mVertexBuffer;
@@ -630,7 +633,7 @@ public:
 		{
 			if (shouldUpscale(tex, upscalemask)) scaleflags |= CTF_Upscale;
 		}
-		auto mat = FMaterial::ValidateTexture(tex, scaleflags);
+		auto mat = FMaterial::ValidateTexture(tex, scaleflags, true, mOwnerFB);
 		assert(mat);
 		SetMaterial(mat, clampmode, translation, overrideshader);
 	}
