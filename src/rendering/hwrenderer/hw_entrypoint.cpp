@@ -53,21 +53,77 @@ CVAR(Bool, vr_peer_stats, false, 0)
 #include <string>
 #include <fstream>
 #include <iomanip>
+#include <algorithm>
+#include <array>
+
+EXTERN_CVAR(Int, vr_target_hz)
+EXTERN_CVAR(Bool, vr_auto_scale)
+extern double VRRenderScale;
+
+static void AdjustScale(int eyes, bool split, double primary, double peer)
+{
+	using Clock = std::chrono::steady_clock;
+	static std::array<double, 60> samples;
+	static unsigned count = 0;
+	static int lastRate = 0, lastEyes = 0;
+	static bool lastSplit = false;
+	static Clock::time_point changed;
+	int rate = vr_auto_scale ? int(vr_target_hz) : 0;
+	if (rate <= 0 && lastRate == 0) return;
+	if (lastRate != rate || lastEyes != eyes || lastSplit != split)
+	{
+		lastRate = rate;
+		lastEyes = eyes;
+		lastSplit = split;
+		count = 0;
+		changed = Clock::now();
+		return;
+	}
+	if (rate <= 0 || primary <= 0 || (split && peer <= 0)) return;
+	samples[count % samples.size()] = split ? max(primary, peer) : primary;
+	++count;
+	auto now = Clock::now();
+	if (count < samples.size() || now - changed < std::chrono::milliseconds(500)) return;
+
+	auto sorted = samples;
+	std::sort(sorted.begin(), sorted.end());
+	double p90 = sorted[53], budget = 1000.0 / rate;
+	int step = int(VRRenderScale * 20 + 0.5);
+	// GPU cost grows roughly with pixel count (scale squared). Only step up if the predicted cost
+	// at the next scale stays under the drop threshold, or it'd just drop back (0.70 <-> 0.75 flip-flop).
+	double grown = p90 * ((step + 1) * (step + 1)) / double(step * step);
+	// The scene's cost varies more than one step's worth, so also back off: after dropping from a
+	// scale, don't return to it for 5 s, 10 s, ... (each repeated drop from it doubles the wait).
+	static Clock::time_point blockedUntil[21];
+	static int drops[21];
+	if (p90 > budget * 0.88 && step > 10)
+	{
+		drops[step] = std::min(drops[step] + 1, 6);
+		blockedUntil[step] = now + std::chrono::seconds(5 << (drops[step] - 1));
+		--step;
+	}
+	else if (p90 < budget * 0.72 && grown < budget * 0.84 && step < 20 && now >= blockedUntil[step + 1]) ++step;
+	else return;
+	VRRenderScale = step / 20.0;
+	Printf("dual-GPU: render scale %.2f (slower GPU p90 %.2f ms, budget %.2f ms)\n", VRRenderScale, p90, budget);
+	count = 0;
+	changed = now;
+}
 
 static struct VRBenchmark
 {
-	struct Row { double wall, view; bool split; double mirror, handoff, primary, peer; };
+	struct Row { double wall, view; bool split; double mirror, handoff, primary, peer, eye; int hz; double scale; double present = -1; };
 	std::string path;
 	std::vector<Row> rows;
-	std::chrono::steady_clock::time_point previous;
-	double gpu[2][2];
+	std::chrono::steady_clock::time_point previous, release;
+	double gpu[2][3] = {{-1,-1,-1}, {-1,-1,-1}};
 
 	void Flush()
 	{
 		if (path.empty()) return;
 		std::ofstream out(path);
 		out.imbue(std::locale::classic());
-		out << "frame,wall_ms,view_cpu_ms,split,mirror_ms,handoff_cpu_ms,gpu_primary_ms,gpu_peer_ms\n";
+		out << "frame,wall_ms,view_cpu_ms,split,mirror_ms,handoff_cpu_ms,gpu_primary_ms,gpu_peer_ms,gpu_primary_eye_ms,target_hz,render_scale,present_ms\n";
 		out << std::fixed << std::setprecision(6);
 		size_t i = 0;
 		for (auto &r : rows)
@@ -78,6 +134,10 @@ static struct VRBenchmark
 			if (r.primary >= 0) out << r.primary;
 			out << ',';
 			if (r.peer >= 0) out << r.peer;
+			out << ',';
+			if (r.eye >= 0) out << r.eye;
+			out << ',' << r.hz << ',' << r.scale << ',';
+			if (r.present >= 0) out << r.present;
 			out << '\n';
 		}
 		out.close();
@@ -88,21 +148,33 @@ static struct VRBenchmark
 	~VRBenchmark() { Flush(); }
 } bench;
 
+void VRBenchPresent()
+{
+	using namespace std::chrono;
+	if (bench.rows.empty()) return;
+	auto now = steady_clock::now();
+	if (bench.release != steady_clock::time_point{})
+		bench.rows.back().present = duration<double, std::milli>(now - bench.release).count();
+	bench.release = now;
+}
+
 CUSTOM_CVAR(String, vr_bench_csv, "", 0)
 {
 	bench.Flush();
+	bench.release = {};
 	bench.path = *self;
-	for (auto &pair : bench.gpu) pair[0] = pair[1] = -1;
+	for (auto &pair : bench.gpu) pair[0] = pair[1] = pair[2] = -1;
 }
 
 bool VRSceneTimingEnabled()
 {
-	return vr_peer_stats || !bench.path.empty();
+	return (vr_auto_scale && vr_target_hz > 0) || vr_peer_stats || !bench.path.empty();
 }
 
-void VRBenchSample(DFrameBuffer *fb, bool split, double ms)
+void VRBenchSample(DFrameBuffer *fb, bool split, double ms, double eye)
 {
-	if (!bench.path.empty()) bench.gpu[split][fb != screen] = ms;
+	bench.gpu[split][fb != screen] = ms;
+	if (fb == screen) bench.gpu[split][2] = eye;
 }
 
 EXTERN_CVAR(Bool, vr_peer_handoff)
@@ -373,7 +445,11 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 	const int eyeCount = vrmode->mEyeCount;
 	if (mainview && toscreen)
 		BeginOpenXRFrame(mainvp);
-	if (mainview && toscreen && VRSceneTimingEnabled()) screen->BeginSceneTiming();
+	if (mainview && toscreen)
+	{
+		if (VRSceneTimingEnabled()) screen->BeginSceneTiming();
+		else AdjustScale(eyeCount, false, -1, -1); // discard history while timing is off
+	}
 	screen->FirstEye();
 	for (int eye_ix = 0; eye_ix < eyeCount; ++eye_ix)
 	{
@@ -452,6 +528,7 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 			}
 
 			if (!split) screen->PostProcessScene(false, cm, flash, [&]() { di->DrawEndScene2D(mainvp.sector, RenderState); });
+			if (eye_ix == 0 && toscreen && VRSceneTimingEnabled()) screen->EndEyeTiming();
 			if (lastEye && !split) CapturePrimaryEye(screen);
 			if (split) handoffMs = ReceivePeerEye(screen, openxrFrameActive);
 			PostProcess.Unclock();
@@ -481,6 +558,7 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 	{
 		screen->EndSceneTiming(split);
 		double view = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+		auto &gpu = bench.gpu[split];
 		if (!bench.path.empty())
 		{
 			if (bench.rows.empty())
@@ -488,13 +566,15 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 				auto epoch = std::chrono::system_clock::now().time_since_epoch();
 				Printf("Benchmark first frame %.6f eyes %d\n", std::chrono::duration<double>(epoch).count() - view / 1000, eyeCount);
 			}
-			auto &gpu = bench.gpu[split];
+
 			double wall = bench.rows.empty() ? -1 : std::chrono::duration<double, std::milli>(start - bench.previous).count();
 			bench.previous = start;
 			bench.rows.push_back({wall, view, split, split ? screen->GetPeerFrameBuffer()->peerMirrorMs : 0,
-				handoffMs, gpu[0], split ? gpu[1] : -1});
-			gpu[0] = gpu[1] = -1;
+				handoffMs, gpu[0], split ? gpu[1] : -1, gpu[2], int(vr_target_hz), VRRenderScale});
+
 		}
+		AdjustScale(eyeCount, split, gpu[2], gpu[1]);
+		gpu[0] = gpu[1] = gpu[2] = -1;
 		if (!vr_peer_stats) return mainvp.sector;
 		static double total[2] = {}, mirror[2] = {}, handoff[2] = {};
 		static unsigned frames[2] = {};
@@ -507,7 +587,8 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 			auto peer = screen->GetPeerFrameBuffer();
 			auto primaryTime = screen->sceneGpuTimes[split].Report("frame");
 			FString peerTime = peer ? peer->sceneGpuTimes[split].Report("eye") : FString("n/a");
-			Printf("dual-GPU: gpu primary %s, peer %s\n", primaryTime.GetChars(), peerTime.GetChars());
+			auto eyeTime = screen->eyeGpuTimes[split].Report("eye");
+			Printf("dual-GPU: gpu primary %s, primary eye %s, peer %s\n", primaryTime.GetChars(), eyeTime.GetChars(), peerTime.GetChars());
 			frames[split] = 0;
 			total[split] = mirror[split] = handoff[split] = 0;
 		}

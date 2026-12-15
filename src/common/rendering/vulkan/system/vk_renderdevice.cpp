@@ -48,6 +48,8 @@
 
 #include <chrono>
 EXTERN_CVAR(Int, vr_mode)
+EXTERN_CVAR(Int, vr_target_hz)
+EXTERN_CVAR(Bool, vr_auto_scale)
 bool VRSceneTimingEnabled();
 
 #include "vk_renderdevice.h"
@@ -645,7 +647,16 @@ bool VulkanRenderDevice::BeginPeerSceneReplay(DFrameBuffer *from)
 		return false;
 	// wait before reusing mapped buffers, leaving the primary free after submission
 	mCommands->WaitForCommands(false);
-	if (from->mPeerSceneRequest.IsEmpty() && vr_mode != VR_OPENXR &&
+	bool sharedSize = vr_auto_scale && vr_target_hz > 0;
+	if (sharedSize && vr_mode == VR_OPENXR) mSharedXRSize = true;
+	if (!sharedSize && mSharedXRSize)
+	{
+		int width, height;
+		if (vr_mode == VR_OPENXR && DGpuOpenXRSession::Get().GetEyeRenderSize(width, height))
+			SetPeerEyeRenderSize(width, height);
+		mSharedXRSize = false;
+	}
+	if ((sharedSize || (from->mPeerSceneRequest.IsEmpty() && vr_mode != VR_OPENXR)) &&
 		(mScreenBuffers->GetWidth() != from->mScreenViewport.width || mScreenBuffers->GetHeight() != from->mScreenViewport.height))
 		SetPeerEyeRenderSize(from->mScreenViewport.width, from->mScreenViewport.height);
 	int w = mScreenBuffers->GetWidth(), h = mScreenBuffers->GetHeight();
@@ -1198,6 +1209,11 @@ void VulkanRenderDevice::SetSaveBuffers(bool yes)
 {
 	if (yes) mActiveRenderBuffers = mSaveBuffers.get();
 	else mActiveRenderBuffers = mScreenBuffers.get();
+}
+
+void VulkanRenderDevice::EndEyeTiming()
+{
+	mCommands->EndEyeTiming();
 }
 
 void VulkanRenderDevice::BeginSceneTiming()

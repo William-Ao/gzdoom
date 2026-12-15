@@ -31,6 +31,7 @@
 #include "printf.h"
 #include "v_video.h"
 
+EXTERN_CVAR(Int, vr_target_hz)
 static int traceFrames;
 CUSTOM_CVAR(Bool, vr_peer_trace, false, 0)
 {
@@ -102,13 +103,21 @@ void VkCommandBufferManager::BeginSceneTiming()
 	if (mScenePending || !dev->PhysicalDevice.QueueFamilies[dev->GraphicsFamily].timestampValidBits)
 		return;
 	if (!mSceneQueries)
-		mSceneQueries = QueryPoolBuilder().QueryType(VK_QUERY_TYPE_TIMESTAMP, 2).Create(dev);
+		mSceneQueries = QueryPoolBuilder().QueryType(VK_QUERY_TYPE_TIMESTAMP, 3).Create(dev);
 
 	fb->GetRenderState()->EndRenderPass();
 	auto cmd = GetDrawCommands();
-	cmd->resetQueryPool(mSceneQueries.get(), 0, 2);
+	cmd->resetQueryPool(mSceneQueries.get(), 0, 3);
+	mEyeRecorded = false;
 	cmd->writeTimestamp(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, mSceneQueries.get(), 0);
 	mSceneStarted = true;
+}
+
+void VkCommandBufferManager::EndEyeTiming()
+{
+	if (!mSceneStarted) return;
+	GetDrawCommands()->writeTimestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, mSceneQueries.get(), 2);
+	mEyeRecorded = true;
 }
 
 void VkCommandBufferManager::EndSceneTiming(bool split)
@@ -123,8 +132,8 @@ void VkCommandBufferManager::EndSceneTiming(bool split)
 void VkCommandBufferManager::CollectSceneTiming()
 {
 	mScenePending = false;
-	uint64_t ticks[2];
-	if (!mSceneQueries->getResults(0, 2, sizeof(ticks), ticks, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT))
+	uint64_t ticks[3];
+	if (!mSceneQueries->getResults(0, mEyeRecorded ? 3 : 2, sizeof(ticks), ticks, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT))
 		return;
 
 	auto& physical = fb->device->PhysicalDevice;
@@ -132,8 +141,18 @@ void VkCommandBufferManager::CollectSceneTiming()
 	uint64_t elapsed = (ticks[1] - ticks[0]) & (UINT64_MAX >> (64 - bits));
 	double ms = elapsed * double(physical.Properties.Properties.limits.timestampPeriod) / 1e6;
 	auto& times = fb->sceneGpuTimes[mSceneSplit];
-	extern void VRBenchSample(DFrameBuffer *, bool, double);
-	VRBenchSample(fb, mSceneSplit, ms);
+	extern void VRBenchSample(DFrameBuffer *, bool, double, double);
+	double eye = -1;
+	if (mEyeRecorded)
+	{
+		uint64_t eyeTicks = (ticks[2] - ticks[0]) & (UINT64_MAX >> (64 - bits));
+		eye = eyeTicks * double(physical.Properties.Properties.limits.timestampPeriod) / 1e6;
+		auto& sample = fb->eyeGpuTimes[mSceneSplit];
+		sample.total += eye;
+		if (eye > sample.peak) sample.peak = eye;
+		sample.count++;
+	}
+	VRBenchSample(fb, mSceneSplit, ms, eye);
 	times.total += ms;
 	if (ms > times.peak) times.peak = ms;
 	times.count++;
@@ -242,8 +261,10 @@ void VkCommandBufferManager::WaitForCommands(bool finish, bool uploadOnly)
 
 	if (finish)
 	{
-		if (!fb->GetVSync())
+		if (vr_target_hz > 0 || !fb->GetVSync())
 			fb->FPSLimit();
+		extern void VRBenchPresent();
+		VRBenchPresent();
 		fb->GetFramebufferManager()->QueuePresent();
 	}
 

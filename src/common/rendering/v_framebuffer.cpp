@@ -53,11 +53,21 @@
 
 #include <chrono>
 #include <thread>
+#ifdef _WIN32
+#include <windows.h>
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+#endif
 
 
 CVAR(Bool, gl_scale_viewport, true, CVAR_ARCHIVE);
 
 EXTERN_CVAR(Int, vid_maxfps)
+CVAR(Int, vr_target_hz, 0, 0)
+CVAR(Bool, vr_auto_scale, false, 0)
+double VRRenderScale = 1;
+int VRFullWidth = 0, VRFullHeight = 0;
 CVAR(Bool, cl_capfps, false, CVAR_ARCHIVE | CVAR_GLOBALCONFIG)
 EXTERN_CVAR(Int, screenblocks)
 
@@ -97,6 +107,11 @@ void DFrameBuffer::Update()
 	int initialHeight = GetClientHeight();
 	int clientWidth = ViewportScaledWidth(initialWidth, initialHeight);
 	int clientHeight = ViewportScaledHeight(initialWidth, initialHeight);
+	if (!vr_auto_scale || vr_target_hz <= 0) VRRenderScale = 1;
+	VRFullWidth = max(clientWidth, VID_MIN_WIDTH);
+	VRFullHeight = max(clientHeight, VID_MIN_HEIGHT);
+	clientWidth = int(clientWidth * VRRenderScale);
+	clientHeight = int(clientHeight * VRRenderScale);
 	if (clientWidth < VID_MIN_WIDTH) clientWidth = VID_MIN_WIDTH;
 	if (clientHeight < VID_MIN_HEIGHT) clientHeight = VID_MIN_HEIGHT;
 	if (clientWidth > 0 && clientHeight > 0 && (GetWidth() != clientWidth || GetHeight() != clientHeight))
@@ -209,7 +224,7 @@ void DFrameBuffer::SetViewportRects(IntRect *bounds)
 	bool notScaled = ((mScreenViewport.width == ViewportScaledWidth(mScreenViewport.width, mScreenViewport.height)) &&
 		(mScreenViewport.width == ViewportScaledHeight(mScreenViewport.width, mScreenViewport.height)) &&
 		(ViewportPixelAspect() == 1.0));
-	if (gl_scale_viewport && !IsFullscreen() && notScaled)
+	if (VRRenderScale == 1 && gl_scale_viewport && !IsFullscreen() && notScaled)
 	{
 		mScreenViewport.width = mOutputLetterbox.width;
 		mScreenViewport.height = mOutputLetterbox.height;
@@ -255,6 +270,43 @@ void DFrameBuffer::FPSLimit()
 	using namespace std::chrono;
 	using namespace std::this_thread;
 
+	static int rate = 0;
+	static steady_clock::time_point slot;
+	if (vr_target_hz > 0)
+	{
+		auto now = steady_clock::now();
+		if (rate != vr_target_hz)
+		{
+			rate = vr_target_hz;
+			slot = now;
+		}
+		auto period = nanoseconds(max(1, 1000000000 / rate));
+		bool waited = false;
+#ifdef _WIN32
+		struct Timer
+		{
+			HANDLE handle = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+				TIMER_MODIFY_STATE | SYNCHRONIZE);
+			~Timer() { if (handle) CloseHandle(handle); }
+		};
+		static Timer timer;
+		auto coarse = slot - steady_clock::now() - microseconds(500);
+		if (timer.handle && coarse > microseconds(0))
+		{
+			LARGE_INTEGER due;
+			due.QuadPart = -duration_cast<nanoseconds>(coarse).count() / 100;
+			waited = SetWaitableTimer(timer.handle, &due, 0, nullptr, nullptr, FALSE) &&
+				WaitForSingleObject(timer.handle, INFINITE) == WAIT_OBJECT_0;
+		}
+#endif
+		if (!waited && slot > now + milliseconds(1))
+			sleep_until(slot - milliseconds(1));
+		do { now = steady_clock::now(); } while (now < slot);
+		// Skip elapsed slots without moving the timeline to the actual wake time.
+		slot += period * (1 + (now - slot) / period);
+		return;
+	}
+	rate = 0;
 	if (vid_maxfps <= 0 || cl_capfps)
 		return;
 

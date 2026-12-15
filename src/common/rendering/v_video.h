@@ -249,8 +249,9 @@ public:
 			*this = {};
 			return result;
 		}
-	} sceneGpuTimes[2];
+	} sceneGpuTimes[2], eyeGpuTimes[2];
 
+	virtual void EndEyeTiming() {}
 	virtual void BeginSceneTiming() {}
 	virtual void EndSceneTiming(bool split) {}
 	virtual bool BeginPeerSceneReplay(DFrameBuffer *from) { return false; }

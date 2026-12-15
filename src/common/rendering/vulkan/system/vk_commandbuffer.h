@@ -21,6 +21,7 @@ public:
 		mTimeline = VK_NULL_HANDLE;
 	}
 	void BeginFrame();
+	void EndEyeTiming();
 	void BeginSceneTiming();
 	void EndSceneTiming(bool split);
 
@@ -88,6 +89,7 @@ private:
 	VulkanSemaphore* mPendingWait = nullptr;
 
 	std::unique_ptr<VulkanQueryPool> mSceneQueries;
+	bool mEyeRecorded = false;
 	bool mSceneStarted = false;
 	bool mScenePending = false;
 	bool mSceneSplit = false;
