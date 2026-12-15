@@ -916,7 +916,7 @@ void HWDrawInfo::DrawCoronas(FRenderState& state)
 //-----------------------------------------------------------------------------
 
 
-void HWDrawInfo::EndDrawScene(sector_t * viewsector, FRenderState &state)
+void HWDrawInfo::EndDrawScene(sector_t * viewsector, FRenderState &state, bool peerOnly)
 {
 	state.EnableFog(false);
 
@@ -927,7 +927,7 @@ void HWDrawInfo::EndDrawScene(sector_t * viewsector, FRenderState &state)
 
 	// [BB] HUD models need to be rendered here. 
 	const bool renderHUDModel = IsHUDModelForPlayerAvailable(players[consoleplayer].camera->player);
-	if (renderHUDModel)
+	if (!peerOnly && renderHUDModel)
 	{
 		// [BB] The HUD model should be drawn over everything else already drawn.
 		state.Clear(CT_Depth);
@@ -999,7 +999,7 @@ void HWDrawInfo::Set3DViewport(FRenderState &state)
 //
 //-----------------------------------------------------------------------------
 
-void HWDrawInfo::DrawScene(int drawmode)
+bool HWDrawInfo::DrawScene(int drawmode, bool peerOnly)
 {
 	static int recursion = 0;
 	static int ssao_portals_available = 0;
@@ -1037,6 +1037,13 @@ void HWDrawInfo::DrawScene(int drawmode)
 	}
 	auto& RenderState = *screen->RenderState();
 
+	// mirror after CreateScene, while we can still fall back to the full primary draw
+	if (peerOnly && screen->GetPeerFrameBuffer()->BeginPeerSceneReplay(screen))
+	{
+		// release the portals and balance StartFrame without building their contents
+		portalState.EndFrame(this, RenderState, false);
+		return true;
+	}
 	RenderState.SetDepthMask(true);
 	if (!gl_no_skyclear) portalState.RenderFirstSkyPortal(recursion, this, RenderState);
 
@@ -1054,6 +1061,7 @@ void HWDrawInfo::DrawScene(int drawmode)
 	portalState.EndFrame(this, RenderState);
 	recursion--;
 	RenderTranslucent(RenderState);
+	return false;
 }
 
 
@@ -1063,7 +1071,7 @@ void HWDrawInfo::DrawScene(int drawmode)
 //
 //-----------------------------------------------------------------------------
 
-void HWDrawInfo::ProcessScene(bool toscreen)
+bool HWDrawInfo::ProcessScene(bool toscreen, bool peerOnly)
 {
 	portalState.BeginScene();
 
@@ -1071,7 +1079,7 @@ void HWDrawInfo::ProcessScene(bool toscreen)
 	if (Viewpoint.bDoOob || Viewpoint.bDoOrtho)
 		mapsection = Level->PointInRenderSubsector(Viewpoint.OffPos)->mapsection;
 	CurrentMapSections.Set(mapsection);
-	DrawScene(toscreen ? DM_MAINVIEW : DM_OFFSCREEN);
+	return DrawScene(toscreen ? DM_MAINVIEW : DM_OFFSCREEN, peerOnly);
 
 }
 

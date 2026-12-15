@@ -430,6 +430,7 @@ static void UpdatePlaneVertices(FFlatVertexBuffer *fvb, sector_t* sec, int plane
 		mapvt->z = vt->z;
 	}
 	
+	++fvb->planeRevision;
 	fvb->mVertexBuffer->Upload(startvt * sizeof(FFlatVertex), countvt * sizeof(FFlatVertex));
 }
 
@@ -492,6 +493,7 @@ void CreateVBO(FFlatVertexBuffer* fvb, TArray<sector_t>& sectors)
 	fvb->vbo_shadowdata.Resize(fvb->mNumReserved);
 	CreateVertices(fvb, sectors);
 	fvb->mCurIndex = fvb->mIndex = fvb->vbo_shadowdata.Size();
+	++fvb->levelRevision;
 	fvb->Copy(0, fvb->mIndex);
 	fvb->mIndexBuffer->SetData(fvb->ibo_data.Size() * sizeof(uint32_t), &fvb->ibo_data[0], BufferUsageType::Static);
 }

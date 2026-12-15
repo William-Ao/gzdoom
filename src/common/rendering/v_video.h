@@ -235,6 +235,7 @@ public:
 	// copy `from`'s per-frame scene buffers onto this peer and open a render pass on its eye
 	// target; then close it and write the target to a PNG.
 	virtual DFrameBuffer *GetPeerFrameBuffer() { return nullptr; }
+	double peerMirrorMs = 0;
 	virtual bool BeginPeerSceneReplay(DFrameBuffer *from) { return false; }
 	virtual bool EndPeerSceneReplay(const char *pngPath) { return false; }
 	// set by vr_peer_draw3d: the next main view replays its last eye's scene on the peer

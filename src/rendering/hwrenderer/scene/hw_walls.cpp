@@ -370,7 +370,7 @@ void HWWall::DrawWall(HWWallDispatcher*di, FRenderState &state, bool translucent
 			auto fb = state.GetOwnerFB() ? state.GetOwnerFB() : screen;
 			SetupLights(di->di, lightdata, fb->mLights);
 		}
-		MakeVertices(!!(flags & HWWall::HWF_TRANSLUCENT));
+		MakeVertices(!!(flags & HWWall::HWF_TRANSLUCENT), state.GetOwnerFB());
 	}
 
 	state.SetNormal(glseg.Normal());

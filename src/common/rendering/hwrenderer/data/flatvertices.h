@@ -98,6 +98,7 @@ public:
 	void OutputResized(int width, int height);
 	// dual-GPU: make this buffer (a peer's) hold the same vertices and level indices as
 	// `src` (the primary's), so draw lists built against `src` index the same data here
+	uint64_t levelRevision = 1, planeRevision = 1;
 	void MirrorFrom(FFlatVertexBuffer &src);
 	std::pair<IVertexBuffer *, IIndexBuffer *> GetBufferObjects() const 
 	{

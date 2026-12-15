@@ -247,15 +247,15 @@ public:
 	void SetViewArea();
 	int SetFullbrightFlags(player_t *player);
 
-	void DrawScene(int drawmode);
+	bool DrawScene(int drawmode, bool peerOnly = false);
 	void CreateScene(bool drawpsprites);
 	void RenderScene(FRenderState &state);
 	void RenderTranslucent(FRenderState &state);
 	void RenderPortal(HWPortal *p, FRenderState &state, bool usestencil);
-	void EndDrawScene(sector_t * viewsector, FRenderState &state);
+	void EndDrawScene(sector_t * viewsector, FRenderState &state, bool peerOnly = false);
 	void DrawEndScene2D(sector_t * viewsector, FRenderState &state);
 	void Set3DViewport(FRenderState &state);
-	void ProcessScene(bool toscreen);
+	bool ProcessScene(bool toscreen, bool peerOnly = false);
 
 	bool DoOneSectorUpper(subsector_t * subsec, float planez, area_t in_area);
 	bool DoOneSectorLower(subsector_t * subsec, float planez, area_t in_area);

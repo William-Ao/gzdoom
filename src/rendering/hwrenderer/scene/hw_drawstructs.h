@@ -230,7 +230,7 @@ public:
 	// the buffer of the device the render state draws for (the dual-GPU peer replays these).
 	void SetupLights(HWDrawInfo* di, FDynLightData& lightdata, FLightBuffer* lights = nullptr);
 
-	void MakeVertices(bool nosplit);
+	void MakeVertices(bool nosplit, DFrameBuffer *fb = nullptr);
 
 	void SkyPlane(HWWallDispatcher* di, sector_t* sector, int plane, bool allowmirror);
 	void SkyLine(HWWallDispatcher* di, sector_t* sec, line_t* line);

@@ -45,6 +45,7 @@
 #include "hw_bonebuffer.h"
 #include "dgpu_openxr_session.h"
 
+#include <chrono>
 EXTERN_CVAR(Int, vr_mode)
 
 #include "vk_renderdevice.h"
@@ -376,6 +377,7 @@ void VulkanRenderDevice::SetPeerEyeRenderSize(int width, int height)
 {
 	if (!mIsPeerDevice || width <= 0 || height <= 0)
 		return;
+	mCommands->WaitForCommands(false);
 	mScreenBuffers->BeginFrame(width, height, width, height);
 	mCommands->WaitForCommands(false);
 	Printf("dual-GPU: peer render target %dx%d (one eye)\n", width, height);
@@ -410,6 +412,7 @@ bool VulkanRenderDevice::DrawPeerTestQuad(FGameTexture *tex, int clampmode)
 		return false;
 	}
 
+	mCommands->WaitForCommands(false);
 	// a mini version of the primary's BeginFrame(), just the per-frame resets this draw uses
 	mViewpoints->Clear();
 	mCommands->BeginFrame();
@@ -522,6 +525,7 @@ bool VulkanRenderDevice::DrawPeer2D(F2DDrawer *drawer, const char *pngPath)
 		return false;
 	}
 
+	mCommands->WaitForCommands(false);
 	// ::Draw2D maps scissor rects through ScreenToWindowX/Y, so the peer needs its own idea of
 	// "the screen": the whole eye target, with the drawer's virtual size as the game size.
 	mScreenViewport = { 0, 0, w, h };
@@ -628,18 +632,24 @@ bool VulkanRenderDevice::BeginPeerSceneReplay(DFrameBuffer *from)
 {
 	if (!mIsPeerDevice || !from)
 		return false;
+	// wait before reusing mapped buffers, leaving the primary free after submission
+	mCommands->WaitForCommands(false);
+	if (from->mPeerSceneRequest.IsEmpty() && vr_mode != VR_OPENXR &&
+		(mScreenBuffers->GetWidth() != from->mScreenViewport.width || mScreenBuffers->GetHeight() != from->mScreenViewport.height))
+		SetPeerEyeRenderSize(from->mScreenViewport.width, from->mScreenViewport.height);
 	int w = mScreenBuffers->GetWidth(), h = mScreenBuffers->GetHeight();
 	if (w <= 0 || h <= 0)
 	{
 		Printf("dual-GPU: peer render target not allocated yet\n");
 		return false;
 	}
-	if (mScreenBuffers->GetSceneSamples() != VK_SAMPLE_COUNT_1_BIT)
+	if (from->mPeerSceneRequest.IsNotEmpty() && mScreenBuffers->GetSceneSamples() != VK_SAMPLE_COUNT_1_BIT)
 	{
 		Printf("dual-GPU: peer scene target is multisampled, can't read it back (set gl_multisample 1)\n");
 		return false;
 	}
 
+	auto start = std::chrono::steady_clock::now();
 	mVertexData->MirrorFrom(*from->mVertexData);
 	if (!mLights->MirrorFrom(*from->mLights) || !mBones->MirrorFrom(*from->mBones))
 	{
@@ -649,6 +659,7 @@ bool VulkanRenderDevice::BeginPeerSceneReplay(DFrameBuffer *from)
 
 	mScreenViewport = { 0, 0, w, h };
 	mSceneViewport = { 0, 0, w, h };
+	peerMirrorMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 	mViewpoints->Clear();
 	mCommands->BeginFrame();
 	mTextureManager->BeginFrame();
@@ -686,6 +697,12 @@ bool VulkanRenderDevice::EndPeerSceneReplay(const char *pngPath)
 	if (!mIsPeerDevice)
 		return false;
 	mRenderState->EndRenderPass();
+	if (!pngPath)
+	{
+		mRenderState->EndFrame();
+		mCommands->FlushCommands(false, true);
+		return true;
+	}
 	double covered = 0;
 	bool saved = WriteSceneTargetToPNG(pngPath, &covered);
 	Printf("dual-GPU: peer 3D replay covered %.1f%% of the %dx%d target, %u peer materials, %u vertices mirrored; %s %s\n",

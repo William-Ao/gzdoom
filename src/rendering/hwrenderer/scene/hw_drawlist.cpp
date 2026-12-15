@@ -305,8 +305,8 @@ void HWDrawList::SortWallIntoPlane(HWDrawInfo* di, SortNode * head, SortNode * s
 				w->tcs[HWWall::UPLFT].v = ws->tcs[HWWall::LOLFT].v = w->tcs[HWWall::UPRGT].v = ws->tcs[HWWall::LORGT].v = newtexv;
 				w->lightuv[HWWall::UPLFT].v = ws->lightuv[HWWall::LOLFT].v = w->lightuv[HWWall::UPRGT].v = ws->lightuv[HWWall::LORGT].v = newlmv;
 			}
-			w->MakeVertices(false);
-			ws->MakeVertices(false);
+			w->MakeVertices(false, sortFB);
+			ws->MakeVertices(false, sortFB);
 		}
 
 		SortNode * sort2 = SortNodes.GetNew();
@@ -452,8 +452,8 @@ void HWDrawList::SortWallIntoWall(HWDrawInfo *di, SortNode * head,SortNode * sor
 		w->zbottom[0]=ws->zbottom[1]=izb;
 		w->tcs[HWWall::LOLFT].u = w->tcs[HWWall::UPLFT].u = ws->tcs[HWWall::LORGT].u = ws->tcs[HWWall::UPRGT].u = iu;
 		w->lightuv[HWWall::LOLFT].u = w->lightuv[HWWall::UPLFT].u = ws->lightuv[HWWall::LORGT].u = ws->lightuv[HWWall::UPRGT].u = iu;
-		ws->MakeVertices(false);
-		w->MakeVertices(false);
+		ws->MakeVertices(false, sortFB);
+		w->MakeVertices(false, sortFB);
 
 		SortNode * sort2=SortNodes.GetNew();
 		memset(sort2,0,sizeof(SortNode));
@@ -578,8 +578,8 @@ void HWDrawList::SortSpriteIntoWall(HWDrawInfo *di, SortNode * head,SortNode * s
 		}
 		else
 		{
-			s->CreateVertices(di);
-			ss->CreateVertices(di);
+			s->CreateVertices(di, sortFB->mVertexData);
+			ss->CreateVertices(di, sortFB->mVertexData);
 		}
 
 	}
@@ -946,9 +946,12 @@ void HWDrawList::DrawSorted(HWDrawInfo *di, FRenderState &state)
 
 	if (!sorted)
 	{
-		screen->mVertexData->Map();
+		// splitting translucent geometry can allocate vertices before DrawWall runs
+		sortFB = state.GetOwnerFB() ? state.GetOwnerFB() : screen;
+		sortFB->mVertexData->Map();
 		Sort(di);
-		screen->mVertexData->Unmap();
+		sortFB->mVertexData->Unmap();
+		sortFB = nullptr;
 	}
 	state.ClearClipSplit();
 	state.EnableClipDistance(1, true);

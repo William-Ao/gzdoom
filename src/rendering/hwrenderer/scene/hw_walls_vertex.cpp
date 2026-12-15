@@ -282,12 +282,12 @@ int HWWall::CountVertices()
 //
 //==========================================================================
 
-void HWWall::MakeVertices(bool nosplit)
+void HWWall::MakeVertices(bool nosplit, DFrameBuffer *fb)
 {
 	if (vertcount == 0)
 	{
 		bool split = (gl_seamless && !nosplit && seg->sidedef != nullptr && !(seg->sidedef->Flags & WALLF_POLYOBJ) && !(flags & HWF_NOSPLIT));
-		auto ret = screen->mVertexData->AllocVertices(split ? CountVertices() : 4);
+		auto ret = (fb ? fb : screen)->mVertexData->AllocVertices(split ? CountVertices() : 4);
 		vertindex = ret.second;
 		vertcount = CreateVertices(ret.first, split);
 	}

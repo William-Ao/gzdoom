@@ -45,6 +45,9 @@
 #include "hw_vrmodes.h"
 #include "dgpu_openxr_session.h"
 
+#include <chrono>
+CVAR(Bool, vr_peer_eye, false, 0)
+CVAR(Bool, vr_peer_stats, false, 0)
 EXTERN_CVAR(Int, vr_mode)
 EXTERN_CVAR(Float, vr_hunits_per_meter)
 EXTERN_CVAR(Bool, vr_swap_eyes)
@@ -242,7 +245,7 @@ void CollectLights(FLevelLocals* Level)
 
 //-----------------------------------------------------------------------------
 //
-// dual-GPU: draw the eye the primary just finished again on the peer GPU, from the
+// dual-GPU: draw the last eye on the peer, either alone or after the primary, from the
 // same draw lists. BeginPeerSceneReplay mirrors the primary's vertex/light/bone buffers
 // onto the peer (the draw lists index into them) and opens a render pass on the peer's
 // eye target; the stock RenderScene/RenderTranslucent then run against the peer's render
@@ -251,7 +254,7 @@ void CollectLights(FLevelLocals* Level)
 //
 //-----------------------------------------------------------------------------
 
-static void ReplaySceneOnPeer(HWDrawInfo *di, const char *pngPath)
+static void ReplaySceneOnPeer(HWDrawInfo *di, const char *pngPath, bool started)
 {
 	auto peer = screen->GetPeerFrameBuffer();
 	if (!peer)
@@ -259,7 +262,7 @@ static void ReplaySceneOnPeer(HWDrawInfo *di, const char *pngPath)
 		Printf("dual-GPU: no peer device\n");
 		return;
 	}
-	if (!peer->BeginPeerSceneReplay(screen))
+	if (!started && !peer->BeginPeerSceneReplay(screen))
 		return;
 	auto &rs = *peer->RenderState();
 	peer->mViewpoints->SetViewpoint(rs, &di->VPUniforms);
@@ -272,6 +275,8 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 {
 	auto& RenderState = *screen->RenderState();
 
+	auto start = std::chrono::steady_clock::now();
+	bool split = false;
 	R_SetupFrame(mainvp, r_viewwindow, camera);
 
 	if (mainview && toscreen && !(camera->Level->flags3 & LEVEL3_NOSHADOWMAP) && camera->Level->HasDynamicLights && gl_light_shadowmap && screen->allowSSBO() && (screen->hwcaps & RFL_SHADER_STORAGE_BUFFER))
@@ -342,20 +347,20 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 		vp.Pos += eye.GetViewShift(vp.HWAngles.Yaw.Degrees());
 		di->SetupView(RenderState, vp.Pos.X, vp.Pos.Y, vp.Pos.Z, false, false);
 
-		di->ProcessScene(toscreen);
-
-		// the last eye (the right one in stereo modes, the only one otherwise) is the one the
-		// peer will eventually own, so that's the one to replay
-		if (mainview && toscreen && eye_ix == eyeCount - 1 && screen->mPeerSceneRequest.IsNotEmpty())
+		bool lastEye = mainview && toscreen && eye_ix == eyeCount - 1;
+		bool capture = lastEye && screen->mPeerSceneRequest.IsNotEmpty();
+		bool requested = lastEye && vr_peer_eye && screen->GetPeerFrameBuffer();
+		split = di->ProcessScene(toscreen, requested);
+		if (split || capture)
 		{
-			ReplaySceneOnPeer(di, screen->mPeerSceneRequest.GetChars());
+			ReplaySceneOnPeer(di, capture ? screen->mPeerSceneRequest.GetChars() : nullptr, split);
 			screen->mPeerSceneRequest = "";
 		}
 
 		if (mainview)
 		{
 			PostProcess.Clock();
-			if (toscreen) di->EndDrawScene(mainvp.sector, RenderState); // do not call this for camera textures.
+			if (toscreen) di->EndDrawScene(mainvp.sector, RenderState, split); // do not call this for camera textures.
 
 			if (RenderState.GetPassType() == GBUFFER_PASS) // Turn off ssao draw buffers
 			{
@@ -363,7 +368,7 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 				RenderState.EnableDrawBuffers(1);
 			}
 
-			screen->PostProcessScene(false, cm, flash, [&]() { di->DrawEndScene2D(mainvp.sector, RenderState); });
+			if (!split) screen->PostProcessScene(false, cm, flash, [&]() { di->DrawEndScene2D(mainvp.sector, RenderState); });
 			PostProcess.Unclock();
 
 			// this eye's finished image is about to be overwritten by the next eye (vrmi_openxr
@@ -383,6 +388,19 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 	if (openxrFrameActive)
 		DGpuOpenXRSession::Get().EndFrame();
 
+	if (mainview && toscreen && vr_peer_stats)
+	{
+		static double total[2] = {}, mirror[2] = {};
+		static unsigned frames[2] = {};
+		total[split] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+		if (split) mirror[split] += screen->GetPeerFrameBuffer()->peerMirrorMs;
+		if (++frames[split] == 300)
+		{
+			Printf("dual-GPU: %d eyes, split %d, 300 views avg %.3f ms, mirror %.4f ms\n", eyeCount, int(split), total[split] / 300, mirror[split] / 300);
+			frames[split] = 0;
+			total[split] = mirror[split] = 0;
+		}
+	}
 	return mainvp.sector;
 }
 

@@ -81,7 +81,7 @@ FPortalSceneState portalState;
 //
 //-----------------------------------------------------------------------------
 
-void FPortalSceneState::EndFrame(HWDrawInfo *di, FRenderState &state)
+void FPortalSceneState::EndFrame(HWDrawInfo *di, FRenderState &state, bool render)
 {
 	HWPortal * p;
 
@@ -97,7 +97,7 @@ void FPortalSceneState::EndFrame(HWDrawInfo *di, FRenderState &state)
 		{
 			Printf("%sProcessing %s, depth = %d\n", indent.GetChars(), p->GetName(), renderdepth);
 		}
-		if (p->lines.Size() > 0)
+		if (render && p->lines.Size() > 0)
 		{
 			RenderPortal(p, state, true, di);
 		}

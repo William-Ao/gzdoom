@@ -68,6 +68,7 @@ struct HWDrawList
 	int SortNodeStart;
     float SortZ;
 	SortNode * sorted;
+	class DFrameBuffer *sortFB = nullptr;
 	bool reverseSort;
 	
 public:
