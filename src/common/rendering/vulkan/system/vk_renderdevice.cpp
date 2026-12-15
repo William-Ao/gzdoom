@@ -48,7 +48,7 @@
 
 #include <chrono>
 EXTERN_CVAR(Int, vr_mode)
-EXTERN_CVAR(Bool, vr_peer_stats)
+bool VRSceneTimingEnabled();
 
 #include "vk_renderdevice.h"
 #include "vk_hwbuffer.h"
@@ -292,6 +292,18 @@ void VulkanRenderDevice::InitializeState()
 	// peer is an optimization for stereo rendering, not something startup should die over.
 	if (!mIsPeerDevice)
 	{
+		auto logLuid = [](VulkanDevice *dev) {
+			VkPhysicalDeviceIDProperties id{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES };
+			VkPhysicalDeviceProperties2 props{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &id };
+			vkGetPhysicalDeviceProperties2(dev->PhysicalDevice.Device, &props);
+			if (id.deviceLUIDValid)
+			{
+				unsigned parts[2];
+				memcpy(parts, id.deviceLUID, sizeof(parts));
+				Printf("dual-GPU: device %s luid 0x%08X_0x%08X\n", props.properties.deviceName, parts[1], parts[0]);
+			}
+		};
+		logLuid(device.get());
 		int peerIndex = FindPeerDeviceIndex(device->Instance, device.get());
 		if (peerIndex >= 0)
 		{
@@ -299,6 +311,7 @@ void VulkanRenderDevice::InitializeState()
 			{
 				auto peer = std::make_unique<VulkanRenderDevice>(device->Instance, peerIndex);
 				peer->InitializePeerResources();
+				logLuid(peer->device.get());
 				Printf("dual-GPU: peer device ready (%s)\n", peer->DeviceName());
 				mPeerDevice = std::move(peer);
 			}
@@ -665,7 +678,7 @@ bool VulkanRenderDevice::BeginPeerSceneReplay(DFrameBuffer *from)
 	peerMirrorMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 	mViewpoints->Clear();
 	mCommands->BeginFrame();
-	if (vr_peer_stats) BeginSceneTiming();
+	if (VRSceneTimingEnabled()) BeginSceneTiming();
 	mTextureManager->BeginFrame();
 	mRenderState->BeginFrame();
 	mDescriptorSetManager->BeginFrame();

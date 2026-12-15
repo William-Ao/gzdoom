@@ -73,6 +73,8 @@
 #include "gi.h"
 #include "a_dynlight.h"
 #include "i_system.h"
+#include "engineerrors.h"
+EXTERN_CVAR(String, vr_bench_csv)
 #include "p_conversation.h"
 #include "v_palette.h"
 #include "s_music.h"
@@ -2969,6 +2971,7 @@ void G_DoPlayDemo (void)
 		C_ForgetCVars();
 		demobuffer.Reset();
 		demo_p = NULL;
+		if (timingdemo && **vr_bench_csv) { Printf("%s", eek); throw CExitEvent(1); }
 		if (singledemo)
 		{
 			I_Error ("%s", eek);
@@ -3047,6 +3050,8 @@ bool G_CheckDemoStatus (void)
 		if (timingdemo)
 			endtime = I_GetTime () - starttime;
 
+		bool benchmark = **vr_bench_csv;
+		if (benchmark) vr_bench_csv = "";
 		C_RestoreCVars ();		// [RH] Restore cvars demo might have changed
 		demobuffer.Reset();
 
@@ -3066,6 +3071,12 @@ bool G_CheckDemoStatus (void)
 		{
 			if (timingdemo)
 			{
+				if (benchmark)
+				{
+					Printf("Benchmark timedemo complete (%i gametics, %i realtics)\n", gametic, endtime);
+					timingdemo = false;
+					throw CExitEvent(0);
+				}
 				// Trying to get back to a stable state after timing a demo
 				// seems to cause problems. I don't feel like fixing that
 				// right now.

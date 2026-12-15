@@ -132,6 +132,8 @@ void VkCommandBufferManager::CollectSceneTiming()
 	uint64_t elapsed = (ticks[1] - ticks[0]) & (UINT64_MAX >> (64 - bits));
 	double ms = elapsed * double(physical.Properties.Properties.limits.timestampPeriod) / 1e6;
 	auto& times = fb->sceneGpuTimes[mSceneSplit];
+	extern void VRBenchSample(DFrameBuffer *, bool, double);
+	VRBenchSample(fb, mSceneSplit, ms);
 	times.total += ms;
 	if (ms > times.peak) times.peak = ms;
 	times.count++;

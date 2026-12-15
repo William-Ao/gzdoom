@@ -49,6 +49,63 @@
 #include <chrono>
 CVAR(Bool, vr_peer_eye, false, 0)
 CVAR(Bool, vr_peer_stats, false, 0)
+#include <vector>
+#include <string>
+#include <fstream>
+#include <iomanip>
+
+static struct VRBenchmark
+{
+	struct Row { double wall, view; bool split; double mirror, handoff, primary, peer; };
+	std::string path;
+	std::vector<Row> rows;
+	std::chrono::steady_clock::time_point previous;
+	double gpu[2][2];
+
+	void Flush()
+	{
+		if (path.empty()) return;
+		std::ofstream out(path);
+		out.imbue(std::locale::classic());
+		out << "frame,wall_ms,view_cpu_ms,split,mirror_ms,handoff_cpu_ms,gpu_primary_ms,gpu_peer_ms\n";
+		out << std::fixed << std::setprecision(6);
+		size_t i = 0;
+		for (auto &r : rows)
+		{
+			out << i++ << ',';
+			if (r.wall >= 0) out << r.wall;
+			out << ',' << r.view << ',' << r.split << ',' << r.mirror << ',' << r.handoff << ',';
+			if (r.primary >= 0) out << r.primary;
+			out << ',';
+			if (r.peer >= 0) out << r.peer;
+			out << '\n';
+		}
+		out.close();
+		if (!out) fprintf(stderr, "Failed writing %s\n", path.c_str());
+		path.clear();
+		rows.clear();
+	}
+	~VRBenchmark() { Flush(); }
+} bench;
+
+CUSTOM_CVAR(String, vr_bench_csv, "", 0)
+{
+	bench.Flush();
+	bench.path = *self;
+	for (auto &pair : bench.gpu) pair[0] = pair[1] = -1;
+}
+
+bool VRSceneTimingEnabled()
+{
+	return vr_peer_stats || !bench.path.empty();
+}
+
+void VRBenchSample(DFrameBuffer *fb, bool split, double ms)
+{
+	if (!bench.path.empty()) bench.gpu[split][fb != screen] = ms;
+}
+
+EXTERN_CVAR(Bool, vr_peer_handoff)
 EXTERN_CVAR(Int, vr_mode)
 EXTERN_CVAR(Float, vr_hunits_per_meter)
 EXTERN_CVAR(Bool, vr_swap_eyes)
@@ -276,7 +333,7 @@ static void ReplaySceneOnPeer(HWDrawInfo *di, const char *pngPath, bool started)
 		capture->ProcessScene(false);
 		capture->EndDrawInfo();
 	}
-	if (vr_peer_stats) peer->EndSceneTiming(started);
+	if (VRSceneTimingEnabled() && (!started || !vr_peer_handoff)) peer->EndSceneTiming(started);
 	peer->EndPeerSceneReplay(pngPath);
 }
 
@@ -316,7 +373,7 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 	const int eyeCount = vrmode->mEyeCount;
 	if (mainview && toscreen)
 		BeginOpenXRFrame(mainvp);
-	if (mainview && toscreen && vr_peer_stats) screen->BeginSceneTiming();
+	if (mainview && toscreen && VRSceneTimingEnabled()) screen->BeginSceneTiming();
 	screen->FirstEye();
 	for (int eye_ix = 0; eye_ix < eyeCount; ++eye_ix)
 	{
@@ -420,12 +477,28 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 	if (openxrFrameActive)
 		DGpuOpenXRSession::Get().EndFrame();
 
-	if (mainview && toscreen && vr_peer_stats)
+	if (mainview && toscreen && VRSceneTimingEnabled())
 	{
 		screen->EndSceneTiming(split);
+		double view = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+		if (!bench.path.empty())
+		{
+			if (bench.rows.empty())
+			{
+				auto epoch = std::chrono::system_clock::now().time_since_epoch();
+				Printf("Benchmark first frame %.6f eyes %d\n", std::chrono::duration<double>(epoch).count() - view / 1000, eyeCount);
+			}
+			auto &gpu = bench.gpu[split];
+			double wall = bench.rows.empty() ? -1 : std::chrono::duration<double, std::milli>(start - bench.previous).count();
+			bench.previous = start;
+			bench.rows.push_back({wall, view, split, split ? screen->GetPeerFrameBuffer()->peerMirrorMs : 0,
+				handoffMs, gpu[0], split ? gpu[1] : -1});
+			gpu[0] = gpu[1] = -1;
+		}
+		if (!vr_peer_stats) return mainvp.sector;
 		static double total[2] = {}, mirror[2] = {}, handoff[2] = {};
 		static unsigned frames[2] = {};
-		total[split] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+		total[split] += view;
 		handoff[split] += handoffMs;
 		if (split) mirror[split] += screen->GetPeerFrameBuffer()->peerMirrorMs;
 		if (++frames[split] == 300)
