@@ -12,6 +12,14 @@ public:
 	VkCommandBufferManager(VulkanRenderDevice* fb);
 	~VkCommandBufferManager();
 
+	void FlushTimeline(VkSemaphore semaphore, uint64_t wait, uint64_t signal)
+	{
+		mTimeline = semaphore;
+		mWaitValue = wait;
+		mSignalValue = signal;
+		FlushCommands(false);
+		mTimeline = VK_NULL_HANDLE;
+	}
 	void BeginFrame();
 	void BeginSceneTiming();
 	void EndSceneTiming(bool split);
@@ -75,6 +83,8 @@ private:
 	std::unique_ptr<VulkanFence> mSubmitFence[maxConcurrentSubmitCount];
 	VkFence mSubmitWaitFences[maxConcurrentSubmitCount];
 	int mNextSubmit = 0;
+	VkSemaphore mTimeline = VK_NULL_HANDLE;
+	uint64_t mWaitValue = 0, mSignalValue = 0;
 	VulkanSemaphore* mPendingWait = nullptr;
 
 	std::unique_ptr<VulkanQueryPool> mSceneQueries;

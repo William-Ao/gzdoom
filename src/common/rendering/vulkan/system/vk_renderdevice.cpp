@@ -136,6 +136,9 @@ VulkanRenderDevice::VulkanRenderDevice(void *hMonitor, bool fullscreen, std::sha
 	builder.OptionalRayQuery();
 	builder.OptionalExtension("VK_KHR_external_memory");
 	builder.OptionalExtension("VK_KHR_external_memory_win32");
+	builder.OptionalExtension("VK_KHR_external_semaphore");
+	builder.OptionalExtension("VK_KHR_external_semaphore_win32");
+	builder.OptionalExtension("VK_KHR_timeline_semaphore");
 	builder.Surface(surface);
 	builder.SelectDevice(vk_device);
 	SupportedDevices = builder.FindDevices(surface->Instance);
@@ -163,6 +166,9 @@ VulkanRenderDevice::VulkanRenderDevice(std::shared_ptr<VulkanInstance> instance,
 	builder.OptionalRayQuery();
 	builder.OptionalExtension("VK_KHR_external_memory");
 	builder.OptionalExtension("VK_KHR_external_memory_win32");
+	builder.OptionalExtension("VK_KHR_external_semaphore");
+	builder.OptionalExtension("VK_KHR_external_semaphore_win32");
+	builder.OptionalExtension("VK_KHR_timeline_semaphore");
 	builder.SelectDevice(physicalDeviceIndex);
 	// deliberately not touching the SupportedDevices global here - that one drives
 	// vk_listdevices/vk_device for the *primary*, and this constructor's FindDevices()

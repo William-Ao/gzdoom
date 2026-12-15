@@ -188,6 +188,7 @@ void VkCommandBufferManager::FlushCommands(VulkanCommandBuffer** commands, size_
 		Printf("VR %s submit wait=%p,%p signal=%p,%p fence=%p\n", fb->device->PhysicalDevice.Properties.Properties.deviceName,
 			handle(mPendingWait), handle(acquire), handle(signal), handle(present), mSubmitWaitFences[currentIndex]);
 	}
+	if (mTimeline) submit.AppendTimeline(mTimeline, mWaitValue, mSignalValue);
 	mPendingWait = signal;
 
 	submit.Execute(fb->device.get(), fb->device->GraphicsQueue, mSubmitFence[currentIndex].get());

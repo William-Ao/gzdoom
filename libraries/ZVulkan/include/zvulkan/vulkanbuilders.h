@@ -521,12 +521,39 @@ class QueueSubmit
 public:
 	QueueSubmit();
 
+	// Append after all binary semaphores. Their corresponding values are ignored.
+	void AppendTimeline(VkSemaphore semaphore, uint64_t wait, uint64_t signal)
+	{
+		if (wait)
+		{
+			waitStages.push_back(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+			waitSemaphores.push_back(semaphore);
+			submitInfo.pWaitDstStageMask = waitStages.data();
+			submitInfo.pWaitSemaphores = waitSemaphores.data();
+			submitInfo.waitSemaphoreCount = (uint32_t)waitSemaphores.size();
+		}
+		signalSemaphores.push_back(semaphore);
+		submitInfo.pSignalSemaphores = signalSemaphores.data();
+		submitInfo.signalSemaphoreCount = (uint32_t)signalSemaphores.size();
+		waitValues.resize(waitSemaphores.size());
+		if (wait) waitValues.back() = wait;
+		signalValues.resize(signalSemaphores.size());
+		signalValues.back() = signal;
+		timeline.waitSemaphoreValueCount = submitInfo.waitSemaphoreCount;
+		timeline.pWaitSemaphoreValues = waitValues.data();
+		timeline.signalSemaphoreValueCount = submitInfo.signalSemaphoreCount;
+		timeline.pSignalSemaphoreValues = signalValues.data();
+		submitInfo.pNext = &timeline;
+	}
+
 	QueueSubmit& AddCommandBuffer(VulkanCommandBuffer *buffer);
 	QueueSubmit& AddWait(VkPipelineStageFlags waitStageMask, VulkanSemaphore *semaphore);
 	QueueSubmit& AddSignal(VulkanSemaphore *semaphore);
 	void Execute(VulkanDevice *device, VkQueue queue, VulkanFence *fence = nullptr);
 
 private:
+	VkTimelineSemaphoreSubmitInfo timeline{ VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO };
+	std::vector<uint64_t> waitValues, signalValues;
 	VkSubmitInfo submitInfo = {};
 	std::vector<VkSemaphore> waitSemaphores;
 	std::vector<VkPipelineStageFlags> waitStages;

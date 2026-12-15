@@ -168,6 +168,14 @@ void VulkanDevice::CreateDevice()
 		next = &EnabledFeatures.DescriptorIndexing.pNext;
 	}
 
+	VkPhysicalDeviceTimelineSemaphoreFeatures timeline{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES };
+	if (EnabledDeviceExtensions.count("VK_KHR_timeline_semaphore") && vkGetPhysicalDeviceFeatures2)
+	{
+		VkPhysicalDeviceFeatures2 query{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &timeline };
+		vkGetPhysicalDeviceFeatures2(PhysicalDevice.Device, &query);
+		if (timeline.timelineSemaphore) *next = &timeline;
+	}
+
 	VkResult result = vkCreateDevice(PhysicalDevice.Device, &deviceCreateInfo, nullptr, &device);
 	CheckVulkanError(result, "Could not create vulkan device");
 

@@ -414,7 +414,7 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 		if (split) mirror[split] += screen->GetPeerFrameBuffer()->peerMirrorMs;
 		if (++frames[split] == 300)
 		{
-			Printf("dual-GPU: %d eyes, split %d, 300 views avg %.3f ms, mirror %.4f ms, handoff CPU %.4f ms\n", eyeCount, int(split), total[split] / 300, mirror[split] / 300, handoff[split] / 300);
+			Printf("dual-GPU: %d eyes, split %d, 300 views avg %.3f ms, mirror %.4f ms, handoff CPU %.4f ms (%s)\n", eyeCount, int(split), total[split] / 300, mirror[split] / 300, handoff[split] / 300, split ? PeerHandoffMode() : "off");
 			auto peer = screen->GetPeerFrameBuffer();
 			auto primaryTime = screen->sceneGpuTimes[split].Report("frame");
 			FString peerTime = peer ? peer->sceneGpuTimes[split].Report("eye") : FString("n/a");
