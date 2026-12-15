@@ -71,6 +71,8 @@ public:
 	// 3D replay (see the .cpp): DFrameBuffer hooks used by ReplaySceneOnPeer in
 	// hw_entrypoint.cpp, and the readback both replays share
 	DFrameBuffer *GetPeerFrameBuffer() override;
+	void BeginSceneTiming() override;
+	void EndSceneTiming(bool split) override;
 	bool BeginPeerSceneReplay(DFrameBuffer *from) override;
 	bool EndPeerSceneReplay(const char *pngPath) override;
 	bool WriteSceneTargetToPNG(const char *pngPath, double *covered);

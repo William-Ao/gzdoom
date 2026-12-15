@@ -27,7 +27,9 @@
 #include "vulkan/system/vk_renderdevice.h"
 #include "vulkan/renderer/vk_postprocess.h"
 #include "vk_framebuffer.h"
+#include "printf.h"
 
+EXTERN_CVAR(Bool, vr_peer_trace)
 CVAR(Bool, vk_hdr, false, CVAR_ARCHIVE | CVAR_GLOBALCONFIG);
 CVAR(Bool, vk_exclusivefullscreen, false, CVAR_ARCHIVE | CVAR_GLOBALCONFIG);
 
@@ -69,6 +71,8 @@ void VkFramebufferManager::AcquireImage()
 		}
 	}
 
+	if (vr_peer_trace)
+		Printf("VR %s acquire signal=%p\n", fb->device->PhysicalDevice.Properties.Properties.deviceName, SwapChainImageAvailableSemaphore->semaphore);
 	PresentImageIndex = SwapChain->AcquireImage(SwapChainImageAvailableSemaphore.get());
 	if (PresentImageIndex != -1)
 	{
@@ -79,5 +83,10 @@ void VkFramebufferManager::AcquireImage()
 void VkFramebufferManager::QueuePresent()
 {
 	if (PresentImageIndex != -1)
+	{
+		if (vr_peer_trace)
+			Printf("VR %s present image=%d wait=%p\n", fb->device->PhysicalDevice.Properties.Properties.deviceName,
+				PresentImageIndex, RenderFinishedSemaphores[PresentImageIndex]->semaphore);
 		SwapChain->QueuePresent(PresentImageIndex, RenderFinishedSemaphores[PresentImageIndex].get());
+	}
 }

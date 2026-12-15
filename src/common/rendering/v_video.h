@@ -236,6 +236,23 @@ public:
 	// target; then close it and write the target to a PNG.
 	virtual DFrameBuffer *GetPeerFrameBuffer() { return nullptr; }
 	double peerMirrorMs = 0;
+
+	struct SceneGpuTimes
+	{
+		double total = 0, peak = 0;
+		unsigned count = 0;
+
+		FString Report(const char* unit)
+		{
+			FString result = "n/a";
+			if (count) result.Format("%.3f ms/%s (max %.3f)", total / count, unit, peak);
+			*this = {};
+			return result;
+		}
+	} sceneGpuTimes[2];
+
+	virtual void BeginSceneTiming() {}
+	virtual void EndSceneTiming(bool split) {}
 	virtual bool BeginPeerSceneReplay(DFrameBuffer *from) { return false; }
 	virtual bool EndPeerSceneReplay(const char *pngPath) { return false; }
 	// set by vr_peer_draw3d: the next main view replays its last eye's scene on the peer

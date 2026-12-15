@@ -47,6 +47,7 @@
 
 #include <chrono>
 EXTERN_CVAR(Int, vr_mode)
+EXTERN_CVAR(Bool, vr_peer_stats)
 
 #include "vk_renderdevice.h"
 #include "vk_hwbuffer.h"
@@ -662,6 +663,7 @@ bool VulkanRenderDevice::BeginPeerSceneReplay(DFrameBuffer *from)
 	peerMirrorMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 	mViewpoints->Clear();
 	mCommands->BeginFrame();
+	if (vr_peer_stats) BeginSceneTiming();
 	mTextureManager->BeginFrame();
 	mRenderState->BeginFrame();
 	mDescriptorSetManager->BeginFrame();
@@ -1177,8 +1179,19 @@ void VulkanRenderDevice::SetSaveBuffers(bool yes)
 	else mActiveRenderBuffers = mScreenBuffers.get();
 }
 
+void VulkanRenderDevice::BeginSceneTiming()
+{
+	mCommands->BeginSceneTiming();
+}
+
+void VulkanRenderDevice::EndSceneTiming(bool split)
+{
+	mCommands->EndSceneTiming(split);
+}
+
 void VulkanRenderDevice::ImageTransitionScene(bool unknown)
 {
+	mRenderState->EndRenderPass();
 	mPostprocess->ImageTransitionScene(unknown);
 }
 

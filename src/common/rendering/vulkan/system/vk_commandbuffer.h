@@ -13,6 +13,8 @@ public:
 	~VkCommandBufferManager();
 
 	void BeginFrame();
+	void BeginSceneTiming();
+	void EndSceneTiming(bool split);
 
 	VulkanCommandBuffer* GetTransferCommands();
 	VulkanCommandBuffer* GetDrawCommands();
@@ -73,6 +75,13 @@ private:
 	std::unique_ptr<VulkanFence> mSubmitFence[maxConcurrentSubmitCount];
 	VkFence mSubmitWaitFences[maxConcurrentSubmitCount];
 	int mNextSubmit = 0;
+	VulkanSemaphore* mPendingWait = nullptr;
+
+	std::unique_ptr<VulkanQueryPool> mSceneQueries;
+	bool mSceneStarted = false;
+	bool mScenePending = false;
+	bool mSceneSplit = false;
+	void CollectSceneTiming();
 
 	struct TimestampQuery
 	{

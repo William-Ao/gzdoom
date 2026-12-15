@@ -268,6 +268,7 @@ static void ReplaySceneOnPeer(HWDrawInfo *di, const char *pngPath, bool started)
 	peer->mViewpoints->SetViewpoint(rs, &di->VPUniforms);
 	di->RenderScene(rs);
 	di->RenderTranslucent(rs);
+	if (vr_peer_stats) peer->EndSceneTiming(started);
 	peer->EndPeerSceneReplay(pngPath);
 }
 
@@ -306,6 +307,7 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 	const int eyeCount = vrmode->mEyeCount;
 	if (mainview && toscreen)
 		BeginOpenXRFrame(mainvp);
+	if (mainview && toscreen && vr_peer_stats) screen->BeginSceneTiming();
 	screen->FirstEye();
 	for (int eye_ix = 0; eye_ix < eyeCount; ++eye_ix)
 	{
@@ -382,7 +384,11 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 
 		di->EndDrawInfo();
 		if (eyeCount - eye_ix > 1)
+		{
 			screen->NextEye(eyeCount);
+			// The scene blit left the shared color image in transfer-source layout.
+			if (mainview) screen->ImageTransitionScene(false);
+		}
 	}
 
 	if (openxrFrameActive)
@@ -390,6 +396,7 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 
 	if (mainview && toscreen && vr_peer_stats)
 	{
+		screen->EndSceneTiming(split);
 		static double total[2] = {}, mirror[2] = {};
 		static unsigned frames[2] = {};
 		total[split] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
@@ -397,6 +404,10 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 		if (++frames[split] == 300)
 		{
 			Printf("dual-GPU: %d eyes, split %d, 300 views avg %.3f ms, mirror %.4f ms\n", eyeCount, int(split), total[split] / 300, mirror[split] / 300);
+			auto peer = screen->GetPeerFrameBuffer();
+			auto primaryTime = screen->sceneGpuTimes[split].Report("frame");
+			FString peerTime = peer ? peer->sceneGpuTimes[split].Report("eye") : FString("n/a");
+			Printf("dual-GPU: gpu primary %s, peer %s\n", primaryTime.GetChars(), peerTime.GetChars());
 			frames[split] = 0;
 			total[split] = mirror[split] = 0;
 		}

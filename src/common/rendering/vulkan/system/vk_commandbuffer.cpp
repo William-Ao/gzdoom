@@ -28,7 +28,14 @@
 #include "vulkan/renderer/vk_renderstate.h"
 #include "vulkan/renderer/vk_postprocess.h"
 #include "hw_clock.h"
+#include "printf.h"
 #include "v_video.h"
+
+static int traceFrames;
+CUSTOM_CVAR(Bool, vr_peer_trace, false, 0)
+{
+	traceFrames = self ? 20 : 0;
+}
 
 extern int rendered_commandbuffers;
 int current_rendered_commandbuffers;
@@ -89,6 +96,47 @@ VulkanCommandBuffer* VkCommandBufferManager::GetDrawCommands()
 	return mDrawCommands.get();
 }
 
+void VkCommandBufferManager::BeginSceneTiming()
+{
+	auto dev = fb->device.get();
+	if (mScenePending || !dev->PhysicalDevice.QueueFamilies[dev->GraphicsFamily].timestampValidBits)
+		return;
+	if (!mSceneQueries)
+		mSceneQueries = QueryPoolBuilder().QueryType(VK_QUERY_TYPE_TIMESTAMP, 2).Create(dev);
+
+	fb->GetRenderState()->EndRenderPass();
+	auto cmd = GetDrawCommands();
+	cmd->resetQueryPool(mSceneQueries.get(), 0, 2);
+	cmd->writeTimestamp(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, mSceneQueries.get(), 0);
+	mSceneStarted = true;
+}
+
+void VkCommandBufferManager::EndSceneTiming(bool split)
+{
+	if (!mSceneStarted) return;
+	GetDrawCommands()->writeTimestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, mSceneQueries.get(), 1);
+	mSceneStarted = false;
+	mScenePending = true;
+	mSceneSplit = split;
+}
+
+void VkCommandBufferManager::CollectSceneTiming()
+{
+	mScenePending = false;
+	uint64_t ticks[2];
+	if (!mSceneQueries->getResults(0, 2, sizeof(ticks), ticks, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT))
+		return;
+
+	auto& physical = fb->device->PhysicalDevice;
+	auto bits = physical.QueueFamilies[fb->device->GraphicsFamily].timestampValidBits;
+	uint64_t elapsed = (ticks[1] - ticks[0]) & (UINT64_MAX >> (64 - bits));
+	double ms = elapsed * double(physical.Properties.Properties.limits.timestampPeriod) / 1e6;
+	auto& times = fb->sceneGpuTimes[mSceneSplit];
+	times.total += ms;
+	if (ms > times.peak) times.peak = ms;
+	times.count++;
+}
+
 void VkCommandBufferManager::BeginFrame()
 {
 	if (mNextTimestampQuery > 0)
@@ -104,6 +152,8 @@ void VkCommandBufferManager::FlushCommands(VulkanCommandBuffer** commands, size_
 
 	if (mNextSubmit >= maxConcurrentSubmitCount)
 	{
+		if (vr_peer_trace)
+			Printf("VR %s wait fences=%d first=%p\n", fb->device->PhysicalDevice.Properties.Properties.deviceName, 1, mSubmitWaitFences[currentIndex]);
 		fb->device->vk.vkWaitForFences(fb->device->device, 1, &mSubmitFence[currentIndex]->fence, VK_TRUE, std::numeric_limits<uint64_t>::max());
 		fb->device->vk.vkResetFences(fb->device->device, 1, &mSubmitFence[currentIndex]->fence);
 	}
@@ -113,18 +163,32 @@ void VkCommandBufferManager::FlushCommands(VulkanCommandBuffer** commands, size_
 	for (size_t i = 0; i < count; i++)
 		submit.AddCommandBuffer(commands[i]);
 
-	if (mNextSubmit > 0)
-		submit.AddWait(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, mSubmitSemaphore[(mNextSubmit - 1) % maxConcurrentSubmitCount].get());
+	// An asynchronous final peer submit leaves a fence outstanding but no signal.
+	if (mPendingWait)
+		submit.AddWait(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, mPendingWait);
+
+	VulkanSemaphore *acquire = nullptr, *present = nullptr;
 
 	auto framebuffers = fb->GetFramebufferManager();
 	if (finish && framebuffers->PresentImageIndex != -1)
 	{
-		submit.AddWait(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, framebuffers->SwapChainImageAvailableSemaphore.get());
-		submit.AddSignal(framebuffers->RenderFinishedSemaphores[framebuffers->PresentImageIndex].get());
+		acquire = framebuffers->SwapChainImageAvailableSemaphore.get();
+		present = framebuffers->RenderFinishedSemaphores[framebuffers->PresentImageIndex].get();
+		submit.AddWait(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, acquire);
+		submit.AddSignal(present);
 	}
 
-	if (!lastsubmit)
-		submit.AddSignal(mSubmitSemaphore[currentIndex].get());
+	auto signal = lastsubmit ? nullptr : mSubmitSemaphore[currentIndex].get();
+	if (signal)
+		submit.AddSignal(signal);
+
+	if (vr_peer_trace)
+	{
+		auto handle = [](VulkanSemaphore* s) { return s ? s->semaphore : VK_NULL_HANDLE; };
+		Printf("VR %s submit wait=%p,%p signal=%p,%p fence=%p\n", fb->device->PhysicalDevice.Properties.Properties.deviceName,
+			handle(mPendingWait), handle(acquire), handle(signal), handle(present), mSubmitWaitFences[currentIndex]);
+	}
+	mPendingWait = signal;
 
 	submit.Execute(fb->device.get(), fb->device->GraphicsQueue, mSubmitFence[currentIndex].get());
 	mNextSubmit++;
@@ -135,7 +199,8 @@ void VkCommandBufferManager::FlushCommands(bool finish, bool lastsubmit, bool up
 	if (!uploadOnly)
 		fb->GetRenderState()->EndRenderPass();
 
-	if ((!uploadOnly && mDrawCommands) || mTransferCommands)
+	// Consume a previous intermediate signal even if the drain has no more work.
+	if ((!uploadOnly && mDrawCommands) || mTransferCommands || (lastsubmit && mPendingWait))
 	{
 		VulkanCommandBuffer* commands[2];
 		size_t count = 0;
@@ -183,15 +248,20 @@ void VkCommandBufferManager::WaitForCommands(bool finish, bool uploadOnly)
 
 	if (numWaitFences > 0)
 	{
+		if (vr_peer_trace)
+			Printf("VR %s wait fences=%d first=%p\n", fb->device->PhysicalDevice.Properties.Properties.deviceName, numWaitFences, mSubmitWaitFences[0]);
 		fb->device->vk.vkWaitForFences(fb->device->device, numWaitFences, mSubmitWaitFences, VK_TRUE, std::numeric_limits<uint64_t>::max());
 		fb->device->vk.vkResetFences(fb->device->device, numWaitFences, mSubmitWaitFences);
 	}
 
+	// Upload-only waits can leave the timestamp writes unsubmitted.
+	if (!uploadOnly && mScenePending) CollectSceneTiming();
 	DeleteFrameObjects(uploadOnly);
 	mNextSubmit = 0;
 
 	if (finish)
 	{
+		if (vr_peer_trace && --traceFrames == 0) vr_peer_trace = false;
 		Finish.Unclock();
 		rendered_commandbuffers = current_rendered_commandbuffers;
 		current_rendered_commandbuffers = 0;
