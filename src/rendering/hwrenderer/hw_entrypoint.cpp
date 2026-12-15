@@ -44,6 +44,7 @@
 #include "v_draw.h"
 #include "hw_vrmodes.h"
 #include "dgpu_openxr_session.h"
+#include "dgpu_handoff.h"
 
 #include <chrono>
 CVAR(Bool, vr_peer_eye, false, 0)
@@ -284,6 +285,7 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 	auto& RenderState = *screen->RenderState();
 
 	auto start = std::chrono::steady_clock::now();
+	double handoffMs = 0;
 	bool split = false;
 	R_SetupFrame(mainvp, r_viewwindow, camera);
 
@@ -378,6 +380,7 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 			}
 
 			if (!split) screen->PostProcessScene(false, cm, flash, [&]() { di->DrawEndScene2D(mainvp.sector, RenderState); });
+			if (split) handoffMs = ReceivePeerEye(screen, openxrFrameActive);
 			PostProcess.Unclock();
 
 			// this eye's finished image is about to be overwritten by the next eye (vrmi_openxr
@@ -404,19 +407,20 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 	if (mainview && toscreen && vr_peer_stats)
 	{
 		screen->EndSceneTiming(split);
-		static double total[2] = {}, mirror[2] = {};
+		static double total[2] = {}, mirror[2] = {}, handoff[2] = {};
 		static unsigned frames[2] = {};
 		total[split] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+		handoff[split] += handoffMs;
 		if (split) mirror[split] += screen->GetPeerFrameBuffer()->peerMirrorMs;
 		if (++frames[split] == 300)
 		{
-			Printf("dual-GPU: %d eyes, split %d, 300 views avg %.3f ms, mirror %.4f ms\n", eyeCount, int(split), total[split] / 300, mirror[split] / 300);
+			Printf("dual-GPU: %d eyes, split %d, 300 views avg %.3f ms, mirror %.4f ms, handoff CPU %.4f ms\n", eyeCount, int(split), total[split] / 300, mirror[split] / 300, handoff[split] / 300);
 			auto peer = screen->GetPeerFrameBuffer();
 			auto primaryTime = screen->sceneGpuTimes[split].Report("frame");
 			FString peerTime = peer ? peer->sceneGpuTimes[split].Report("eye") : FString("n/a");
 			Printf("dual-GPU: gpu primary %s, peer %s\n", primaryTime.GetChars(), peerTime.GetChars());
 			frames[split] = 0;
-			total[split] = mirror[split] = 0;
+			total[split] = mirror[split] = handoff[split] = 0;
 		}
 	}
 	return mainvp.sector;

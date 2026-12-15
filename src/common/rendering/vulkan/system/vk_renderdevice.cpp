@@ -44,6 +44,7 @@
 #include "hw_lightbuffer.h"
 #include "hw_bonebuffer.h"
 #include "dgpu_openxr_session.h"
+#include "dgpu_handoff.h"
 
 #include <chrono>
 EXTERN_CVAR(Int, vr_mode)
@@ -133,6 +134,8 @@ VulkanRenderDevice::VulkanRenderDevice(void *hMonitor, bool fullscreen, std::sha
 {
 	VulkanDeviceBuilder builder;
 	builder.OptionalRayQuery();
+	builder.OptionalExtension("VK_KHR_external_memory");
+	builder.OptionalExtension("VK_KHR_external_memory_win32");
 	builder.Surface(surface);
 	builder.SelectDevice(vk_device);
 	SupportedDevices = builder.FindDevices(surface->Instance);
@@ -158,6 +161,8 @@ VulkanRenderDevice::VulkanRenderDevice(std::shared_ptr<VulkanInstance> instance,
 
 	VulkanDeviceBuilder builder;
 	builder.OptionalRayQuery();
+	builder.OptionalExtension("VK_KHR_external_memory");
+	builder.OptionalExtension("VK_KHR_external_memory_win32");
 	builder.SelectDevice(physicalDeviceIndex);
 	// deliberately not touching the SupportedDevices global here - that one drives
 	// vk_listdevices/vk_device for the *primary*, and this constructor's FindDevices()
@@ -185,6 +190,7 @@ VulkanRenderDevice::~VulkanRenderDevice()
 {
 	// tear the peer down first, while the primary (and the shared VulkanInstance) is still
 	// in a fully known-good state. mPeerDevice is always null on a peer itself.
+	if (mPeerDevice) ShutdownPeerHandoff();
 	mPeerDevice.reset();
 
 	// the OpenXR session is tied to the *primary* device - a peer tearing down must never
