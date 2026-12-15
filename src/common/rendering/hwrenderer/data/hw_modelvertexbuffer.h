@@ -12,7 +12,7 @@ class FModelVertexBuffer : public IModelVertexBuffer
 
 public:
 
-	FModelVertexBuffer(bool needindex, bool singleframe);
+	FModelVertexBuffer(class DFrameBuffer *fb, bool needindex, bool singleframe);
 	~FModelVertexBuffer();
 
 	FModelVertex *LockVertexBuffer(unsigned int size) override;

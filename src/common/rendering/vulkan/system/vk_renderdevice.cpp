@@ -310,19 +310,7 @@ void VulkanRenderDevice::InitializeState()
 	}
 }
 
-// lean init path for an offscreen peer device (see the peer constructor above). still
-// skips everything that assumes a real swapchain (framebuffer/postprocess/render pass/
-// raytrace manager, screen/save render buffers, shader manager, render state) - none of
-// that means anything without an actual frame being rendered, which the peer still can't
-// do yet. does now build real per-device descriptor sets: HWViewpointBuffer/FLightBuffer/
-// BoneBuffer/VkDescriptorSetManager all used to be screen-> only or otherwise assumed a
-// single global device: fixed (see git history) so each can belong to whichever device
-// constructs it. that's enough for a VkMaterial to construct safely on the peer, but not
-// enough to actually draw with one yet - VkMaterial::GetDescriptorSet() pulls its texture
-// layers via FTexture::GetHardwareTexture() with no device argument (always slot 0, the
-// primary's), so a peer-owned material would silently bind the primary's textures until
-// that's threaded through too. flagging it here since it's the next landmine, not fixing
-// it blind - nothing calls it yet, so nothing is broken by leaving it.
+// Offscreen scene and post-processing resources. Only the primary presents.
 void VulkanRenderDevice::InitializePeerResources()
 {
 	switch (device->PhysicalDevice.Properties.Properties.vendorID)
@@ -356,6 +344,7 @@ void VulkanRenderDevice::InitializePeerResources()
 	mDescriptorSetManager->Init();
 
 	mRenderPassManager.reset(new VkRenderPassManager(this));
+	mPostprocess.reset(new VkPostprocess(this));
 
 	// same "used to be screen-> only, fixed" story as the three buffers above. must come
 	// after mRenderPassManager - SetFormat() below calls fb->GetRenderPassManager().
@@ -636,7 +625,7 @@ DFrameBuffer *VulkanRenderDevice::GetPeerFrameBuffer()
 
 // Mirror the primary's buffers so the split eye's draw lists and portal lines
 // retain valid indices. Nested scenes allocate past the mirrored range.
-// Clear to magenta to expose any gaps in scene coverage.
+// Debug captures clear to magenta to expose any gaps in scene coverage.
 bool VulkanRenderDevice::BeginPeerSceneReplay(DFrameBuffer *from)
 {
 	if (!mIsPeerDevice || !from)
@@ -668,6 +657,11 @@ bool VulkanRenderDevice::BeginPeerSceneReplay(DFrameBuffer *from)
 
 	mScreenViewport = { 0, 0, w, h };
 	mSceneViewport = { 0, 0, w, h };
+	if (w == from->mScreenViewport.width && h == from->mScreenViewport.height)
+	{
+		mSceneViewport = from->mSceneViewport;
+		mScreenBuffers->BeginFrame(w, h, mSceneViewport.width, mSceneViewport.height);
+	}
 	peerMirrorMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 	mViewpoints->Clear();
 	mCommands->BeginFrame();
@@ -676,11 +670,17 @@ bool VulkanRenderDevice::BeginPeerSceneReplay(DFrameBuffer *from)
 	mRenderState->BeginFrame();
 	mDescriptorSetManager->BeginFrame();
 
-	mSceneClearColor[0] = 1.0f; mSceneClearColor[1] = 0.0f; mSceneClearColor[2] = 1.0f; mSceneClearColor[3] = 1.0f;
-	VkImageTransition()
-		.AddImage(&mScreenBuffers->SceneColor, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, false)
-		.Execute(mCommands->GetDrawCommands());
-	SetSceneRenderTarget(false);
+	// debug captures clear to magenta so coverage gaps show; the real split eye uses the
+	// primary's clear colour, so areas outside the 3D view (status bar strip) match it
+	if (from->mPeerSceneRequest.IsNotEmpty())
+	{
+		mSceneClearColor[0] = 1.0f; mSceneClearColor[1] = 0.0f; mSceneClearColor[2] = 1.0f; mSceneClearColor[3] = 1.0f;
+	}
+	else
+		memcpy(mSceneClearColor, from->mSceneClearColor, sizeof(mSceneClearColor));
+	ImageTransitionScene(false);
+	auto pass = from->RenderState()->GetPassType();
+	SetSceneRenderTarget(pass == GBUFFER_PASS);
 
 	auto &rs = *mRenderState;
 	// a fresh render state leaves the texture mode at -1 (unset), and walls and flats never
@@ -688,13 +688,13 @@ bool VulkanRenderDevice::BeginPeerSceneReplay(DFrameBuffer *from)
 	// frame. as a raw -1 every TEXF_* bit is on in the shader, so the placeholder detail
 	// layer multiplied every wall and flat to black.
 	rs.SetTextureMode(TM_NORMAL);
-	rs.SetPassType(NORMAL_PASS);
-	rs.EnableDrawBuffers(1, false);
+	rs.SetPassType(pass);
+	rs.EnableDrawBuffers(rs.GetPassDrawBufferCount(), true);
 	rs.SetVertexBuffer(mVertexData);
 	rs.SetScissor(0, 0, -1, -1);
 	rs.Clear(CT_Color | CT_Depth | CT_Stencil);
-	rs.SetViewport(0, 0, w, h);
-	rs.SetScissor(0, 0, w, h);
+	rs.SetViewport(mSceneViewport.left, mSceneViewport.top, mSceneViewport.width, mSceneViewport.height);
+	rs.SetScissor(mSceneViewport.left, mSceneViewport.top, mSceneViewport.width, mSceneViewport.height);
 	rs.EnableMultisampling(true);
 	rs.EnableDepthTest(true);
 	rs.EnableStencil(true);

@@ -942,7 +942,7 @@ void HWDrawInfo::EndDrawScene(sector_t * viewsector, FRenderState &state, bool p
 	}
 
 	state.EnableStencil(false);
-	state.SetViewport(screen->mScreenViewport.left, screen->mScreenViewport.top, screen->mScreenViewport.width, screen->mScreenViewport.height);
+	state.SetViewport(SceneFB()->mScreenViewport.left, SceneFB()->mScreenViewport.top, SceneFB()->mScreenViewport.width, SceneFB()->mScreenViewport.height);
 
 	// Restore standard rendering state
 	state.SetRenderStyle(STYLE_Translucent);
@@ -959,7 +959,7 @@ void HWDrawInfo::DrawEndScene2D(sector_t * viewsector, FRenderState &state)
 	HWViewpointUniforms vp = VPUniforms;
 	vp.mViewMatrix.loadIdentity();
 	vp.mProjectionMatrix = vrmode->GetHUDSpriteProjection();
-	screen->mViewpoints->SetViewpoint(state, &vp);
+	SceneFB()->mViewpoints->SetViewpoint(state, &vp);
 	state.EnableDepthTest(false);
 	state.EnableMultisampling(false);
 
@@ -1058,8 +1058,8 @@ bool HWDrawInfo::DrawScene(int drawmode, bool peerOnly)
 
 	if (applySSAO && RenderState.GetPassType() == GBUFFER_PASS)
 	{
-		screen->AmbientOccludeScene(VPUniforms.mProjectionMatrix.get()[5]);
-		screen->mViewpoints->Bind(RenderState, vpIndex);
+		sceneFB->AmbientOccludeScene(VPUniforms.mProjectionMatrix.get()[5]);
+		sceneFB->mViewpoints->Bind(RenderState, vpIndex);
 	}
 
 	// Handle all portals after rendering the opaque objects but before

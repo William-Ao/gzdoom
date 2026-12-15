@@ -73,6 +73,7 @@ enum ModelRendererType
 	GLModelRendererType,
 	SWModelRendererType,
 	PolyModelRendererType,
+	PeerModelRendererType,
 	NumModelRendererTypes
 };
 

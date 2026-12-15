@@ -136,9 +136,10 @@ VkFormat VkTextureManager::GetTextureFormat(PPTexture* texture)
 
 VkPPTexture* VkTextureManager::GetVkTexture(PPTexture* texture)
 {
-	if (!texture->Backend)
-		texture->Backend = std::make_unique<VkPPTexture>(fb, texture);
-	return static_cast<VkPPTexture*>(texture->Backend.get());
+	auto &backend = fb->GetDeviceIndex() ? texture->PeerBackend : texture->Backend;
+	if (!backend)
+		backend = std::make_unique<VkPPTexture>(fb, texture);
+	return static_cast<VkPPTexture*>(backend.get());
 }
 
 void VkTextureManager::CreateNullTexture()

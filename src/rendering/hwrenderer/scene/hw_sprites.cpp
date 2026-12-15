@@ -307,11 +307,6 @@ void HWSprite::DrawSprite(HWDrawInfo *di, FRenderState &state, bool translucent)
 				state.SetTextureMode(TM_NORMAL);
 			}
 		}
-		else if (state.GetOwnerFB() && state.GetOwnerFB()->GetDeviceIndex() != 0)
-		{
-			// models' vertex buffers only exist on the primary so far, so the dual-GPU peer
-			// skips them when it replays the primary's draw lists
-		}
 		else
 		{
 			if (actor && di->Level->LightProbes.Size() > 0)
@@ -331,7 +326,7 @@ void HWSprite::DrawSprite(HWDrawInfo *di, FRenderState &state, bool translucent)
 
 			FHWModelRenderer renderer(di, state, dynlightindex);
 			RenderModel(&renderer, x, y, z, modelframe, actor, Net_ModifyObjectFrac(actor, di->Viewpoint.TicFrac));
-			state.SetVertexBuffer(screen->mVertexData);
+			state.SetVertexBuffer(di->SceneFB()->mVertexData);
 		}
 	}
 

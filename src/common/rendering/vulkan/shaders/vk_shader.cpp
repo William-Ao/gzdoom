@@ -515,9 +515,10 @@ FString VkShaderManager::LoadPrivateShaderLump(const char *lumpname)
 
 VkPPShader* VkShaderManager::GetVkShader(PPShader* shader)
 {
-	if (!shader->Backend)
-		shader->Backend = std::make_unique<VkPPShader>(fb, shader);
-	return static_cast<VkPPShader*>(shader->Backend.get());
+	auto &backend = fb->GetDeviceIndex() ? shader->PeerBackend : shader->Backend;
+	if (!backend)
+		backend = std::make_unique<VkPPShader>(fb, shader);
+	return static_cast<VkPPShader*>(backend.get());
 }
 
 void VkShaderManager::AddVkPPShader(VkPPShader* shader)

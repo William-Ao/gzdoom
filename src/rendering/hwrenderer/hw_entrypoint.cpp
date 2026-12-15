@@ -248,7 +248,7 @@ void CollectLights(FLevelLocals* Level)
 //
 // Finish a split eye drawn by DrawScene, or render a diagnostic capture after
 // the primary has consumed the eye's portals.
-// Weapon sprites, models and post-processing are still primary-only.
+// A standalone capture still requests the raw scene.
 //
 //-----------------------------------------------------------------------------
 
@@ -362,6 +362,21 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 		bool capture = lastEye && screen->mPeerSceneRequest.IsNotEmpty();
 		bool requested = lastEye && vr_peer_eye && screen->GetPeerFrameBuffer();
 		split = di->ProcessScene(toscreen, requested);
+		if (split)
+		{
+			auto peer = screen->GetPeerFrameBuffer();
+			auto &state = *peer->RenderState();
+			di->sceneFB = peer;
+			di->EndDrawScene(mainvp.sector, state, false);
+			if (state.GetPassType() == GBUFFER_PASS)
+			{
+				state.SetPassType(NORMAL_PASS);
+				state.EnableDrawBuffers(1);
+			}
+			peer->PostProcessScene(false, cm, flash, [&]() { di->DrawEndScene2D(mainvp.sector, state); });
+			state.SetSpecialColormap(CM_DEFAULT, 1);
+			di->sceneFB = screen;
+		}
 		if (split || capture)
 		{
 			ReplaySceneOnPeer(di, capture ? screen->mPeerSceneRequest.GetChars() : nullptr, split);
@@ -380,6 +395,7 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 			}
 
 			if (!split) screen->PostProcessScene(false, cm, flash, [&]() { di->DrawEndScene2D(mainvp.sector, RenderState); });
+			if (lastEye && !split) CapturePrimaryEye(screen);
 			if (split) handoffMs = ReceivePeerEye(screen, openxrFrameActive);
 			PostProcess.Unclock();
 

@@ -632,7 +632,7 @@ static inline void RenderModelFrame(FModelRenderer *renderer, int i, const FSpri
 
 		if(frameinfo.smf_flags & MDL_MODELSAREATTACHMENTS || is_decoupled)
 		{
-			boneStartingPosition = boneData ? screen->mBones->UploadBones(*boneData) : -1;
+			boneStartingPosition = boneData ? (renderer->GetType() == PeerModelRendererType ? screen->GetPeerFrameBuffer() : screen)->mBones->UploadBones(*boneData) : -1;
 			evaluatedSingle = true;
 		}
 	}

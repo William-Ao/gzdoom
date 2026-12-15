@@ -106,9 +106,14 @@ void FHWModelRenderer::EndDrawHUDModel(FRenderStyle style, int smf_flags)
 		state.SetCulling(Cull_None);
 }
 
+ModelRendererType FHWModelRenderer::GetType() const
+{
+	return state.GetOwnerFB() && state.GetOwnerFB()->GetDeviceIndex() ? PeerModelRendererType : GLModelRendererType;
+}
+
 IModelVertexBuffer *FHWModelRenderer::CreateVertexBuffer(bool needindex, bool singleframe)
 {
-	return new FModelVertexBuffer(needindex, singleframe);
+	return new FModelVertexBuffer(state.GetOwnerFB() ? state.GetOwnerFB() : screen, needindex, singleframe);
 }
 
 void FHWModelRenderer::SetInterpolation(double inter)

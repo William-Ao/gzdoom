@@ -90,6 +90,7 @@ public:
 class PPRenderState
 {
 public:
+	bool PeerDevice = false;
 	virtual ~PPRenderState() = default;
 
 	virtual void PushGroup(const FString &name) = 0;
@@ -293,14 +294,14 @@ public:
 	PPTexture() = default;
 	PPTexture(int width, int height, PixelFormat format, std::shared_ptr<void> data = {}) : Width(width), Height(height), Format(format), Data(data) { }
 
-	void ResetBackend() override { Backend.reset(); }
+	void ResetBackend() override { Backend.reset(); PeerBackend.reset(); }
 
 	int Width;
 	int Height;
 	PixelFormat Format;
 	std::shared_ptr<void> Data;
 
-	std::unique_ptr<PPTextureBackend> Backend;
+	std::unique_ptr<PPTextureBackend> Backend, PeerBackend;
 };
 
 class PPShaderBackend
@@ -315,7 +316,7 @@ public:
 	PPShader() = default;
 	PPShader(const FString &fragment, const FString &defines, const std::vector<UniformFieldDesc> &uniforms, int version = 330) : FragmentShader(fragment), Defines(defines), Uniforms(uniforms), Version(version) { }
 
-	void ResetBackend() override { Backend.reset(); }
+	void ResetBackend() override { Backend.reset(); PeerBackend.reset(); }
 
 	FString VertexShader = "shaders/pp/screenquad.vp";
 	FString FragmentShader;
@@ -323,7 +324,7 @@ public:
 	std::vector<UniformFieldDesc> Uniforms;
 	int Version = 330;
 
-	std::unique_ptr<PPShaderBackend> Backend;
+	std::unique_ptr<PPShaderBackend> Backend, PeerBackend;
 };
 
 /////////////////////////////////////////////////////////////////////////////
@@ -516,7 +517,7 @@ private:
 	void UpdateTextures(int width, int height);
 
 	std::vector<PPExposureLevel> ExposureLevels;
-	bool FirstExposureFrame = true;
+	bool FirstExposureFrame[2] = { true, true };
 
 	PPShader ExposureExtract = { "shaders/pp/exposureextract.fp", "", ExposureExtractUniforms::Desc() };
 	PPShader ExposureAverage = { "shaders/pp/exposureaverage.fp", "", {}, 400 };

@@ -38,6 +38,7 @@
 
 VkPPRenderState::VkPPRenderState(VulkanRenderDevice* fb) : fb(fb)
 {
+	PeerDevice = fb->GetDeviceIndex() != 0;
 }
 
 void VkPPRenderState::PushGroup(const FString &name)
@@ -122,7 +123,7 @@ void VkPPRenderState::RenderScreenQuad(VkPPRenderPassSetup *passSetup, VulkanDes
 		.AddClearColor(0.0f, 0.0f, 0.0f, 1.0f)
 		.Execute(cmdbuffer);
 
-	VkBuffer vertexBuffers[] = { static_cast<VkHardwareVertexBuffer*>(screen->mVertexData->GetBufferObjects().first)->mBuffer->buffer };
+	VkBuffer vertexBuffers[] = { static_cast<VkHardwareVertexBuffer*>(fb->mVertexData->GetBufferObjects().first)->mBuffer->buffer };
 	VkDeviceSize offsets[] = { 0 };
 
 	cmdbuffer->bindPipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, passSetup->Pipeline.get());
@@ -131,7 +132,7 @@ void VkPPRenderState::RenderScreenQuad(VkPPRenderPassSetup *passSetup, VulkanDes
 	cmdbuffer->setViewport(0, 1, &viewport);
 	cmdbuffer->setScissor(0, 1, &scissor);
 	if (stencilTest)
-		cmdbuffer->setStencilReference(VK_STENCIL_FRONT_AND_BACK, screen->stencilValue);
+		cmdbuffer->setStencilReference(VK_STENCIL_FRONT_AND_BACK, fb->stencilValue);
 	if (pushConstantsSize > 0)
 		cmdbuffer->pushConstants(passSetup->PipelineLayout.get(), VK_SHADER_STAGE_FRAGMENT_BIT, 0, pushConstantsSize, pushConstants);
 	cmdbuffer->draw(3, 1, FFlatVertexBuffer::PRESENT_INDEX, 0);

@@ -37,10 +37,10 @@
 //
 //===========================================================================
 
-FModelVertexBuffer::FModelVertexBuffer(bool needindex, bool singleframe)
+FModelVertexBuffer::FModelVertexBuffer(class DFrameBuffer *fb, bool needindex, bool singleframe)
 {
-	mVertexBuffer = screen->CreateVertexBuffer();
-	mIndexBuffer = needindex ? screen->CreateIndexBuffer() : nullptr;
+	mVertexBuffer = fb->CreateVertexBuffer();
+	mIndexBuffer = needindex ? fb->CreateIndexBuffer() : nullptr;
 
 	static const FVertexBufferAttribute format[] = {
 		{ 0, VATTR_VERTEX, VFmt_Float3, (int)myoffsetof(FModelVertex, x) },

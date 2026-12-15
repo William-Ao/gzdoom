@@ -485,7 +485,7 @@ void PPCameraExposure::Render(PPRenderState *renderstate, int sceneWidth, int sc
 	renderstate->Viewport.height = 1;
 	renderstate->SetInputTexture(0, &ExposureLevels.back().Texture, PPFilterMode::Linear);
 	renderstate->SetOutputTexture(&CameraTexture);
-	if (!FirstExposureFrame)
+	if (!FirstExposureFrame[renderstate->PeerDevice])
 		renderstate->SetAlphaBlend();
 	else
 		renderstate->SetNoBlend();
@@ -493,7 +493,7 @@ void PPCameraExposure::Render(PPRenderState *renderstate, int sceneWidth, int sc
 
 	renderstate->PopGroup();
 
-	FirstExposureFrame = false;
+	FirstExposureFrame[renderstate->PeerDevice] = false;
 }
 
 void PPCameraExposure::UpdateTextures(int width, int height)
@@ -526,7 +526,7 @@ void PPCameraExposure::UpdateTextures(int width, int height)
 
 	} while (width > 1 || height > 1);
 
-	FirstExposureFrame = true;
+	FirstExposureFrame[0] = FirstExposureFrame[1] = true;
 }
 
 /////////////////////////////////////////////////////////////////////////////

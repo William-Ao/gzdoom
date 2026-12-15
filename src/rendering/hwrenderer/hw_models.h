@@ -45,7 +45,7 @@ class FHWModelRenderer : public FModelRenderer
 public:
 	FHWModelRenderer(HWDrawInfo *d, FRenderState &st, int mli) : modellightindex(mli), di(d), state(st)
 	{}
-	ModelRendererType GetType() const override { return GLModelRendererType; }
+	ModelRendererType GetType() const override;
 	void BeginDrawModel(FRenderStyle style, int smf_flags, const VSMatrix &objectToWorldMatrix, bool mirrored) override;
 	void EndDrawModel(FRenderStyle style, int smf_flags) override;
 	IModelVertexBuffer *CreateVertexBuffer(bool needindex, bool singleframe) override;
