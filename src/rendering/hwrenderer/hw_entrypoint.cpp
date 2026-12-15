@@ -68,7 +68,8 @@ static void AdjustScale(int eyes, bool split, double primary, double peer)
 	static int lastRate = 0, lastEyes = 0;
 	static bool lastSplit = false;
 	static Clock::time_point changed;
-	int rate = vr_auto_scale ? int(vr_target_hz) : 0;
+	double period = DGpuOpenXRSession::Get().PeriodMs();
+	int rate = vr_auto_scale ? (period > 0 ? int(1000 / period + 0.5) : int(vr_target_hz)) : 0;
 	if (rate <= 0 && lastRate == 0) return;
 	if (lastRate != rate || lastEyes != eyes || lastSplit != split)
 	{
@@ -87,7 +88,7 @@ static void AdjustScale(int eyes, bool split, double primary, double peer)
 
 	auto sorted = samples;
 	std::sort(sorted.begin(), sorted.end());
-	double p90 = sorted[53], budget = 1000.0 / rate;
+	double p90 = sorted[53], budget = period > 0 ? period : 1000.0 / rate;
 	int step = int(VRRenderScale * 20 + 0.5);
 	// GPU cost grows roughly with pixel count (scale squared). Only step up if the predicted cost
 	// at the next scale stays under the drop threshold, or it'd just drop back (0.70 <-> 0.75 flip-flop).
@@ -112,7 +113,7 @@ static void AdjustScale(int eyes, bool split, double primary, double peer)
 
 static struct VRBenchmark
 {
-	struct Row { double wall, view; bool split; double mirror, handoff, primary, peer, eye; int hz; double scale; double present = -1; };
+	struct Row { double wall, view; bool split; double mirror, handoff, primary, peer, eye; int hz; double scale, period; double present = -1; };
 	std::string path;
 	std::vector<Row> rows;
 	std::chrono::steady_clock::time_point previous, release;
@@ -123,7 +124,7 @@ static struct VRBenchmark
 		if (path.empty()) return;
 		std::ofstream out(path);
 		out.imbue(std::locale::classic());
-		out << "frame,wall_ms,view_cpu_ms,split,mirror_ms,handoff_cpu_ms,gpu_primary_ms,gpu_peer_ms,gpu_primary_eye_ms,target_hz,render_scale,present_ms\n";
+		out << "frame,wall_ms,view_cpu_ms,split,mirror_ms,handoff_cpu_ms,gpu_primary_ms,gpu_peer_ms,gpu_primary_eye_ms,target_hz,render_scale,present_ms,xr_period_ms\n";
 		out << std::fixed << std::setprecision(6);
 		size_t i = 0;
 		for (auto &r : rows)
@@ -138,7 +139,7 @@ static struct VRBenchmark
 			if (r.eye >= 0) out << r.eye;
 			out << ',' << r.hz << ',' << r.scale << ',';
 			if (r.present >= 0) out << r.present;
-			out << '\n';
+			out << ',' << r.period << '\n';
 		}
 		out.close();
 		if (!out) fprintf(stderr, "Failed writing %s\n", path.c_str());
@@ -168,7 +169,7 @@ CUSTOM_CVAR(String, vr_bench_csv, "", 0)
 
 bool VRSceneTimingEnabled()
 {
-	return (vr_auto_scale && vr_target_hz > 0) || vr_peer_stats || !bench.path.empty();
+	return (vr_auto_scale && (vr_target_hz > 0 || DGpuOpenXRSession::Get().IsActive())) || vr_peer_stats || !bench.path.empty();
 }
 
 void VRBenchSample(DFrameBuffer *fb, bool split, double ms, double eye)
@@ -221,6 +222,8 @@ namespace
 	// snapping the view to whatever direction was captured the first time.
 	bool openxrCalibrated = false;
 	double openxrCalibrationYawDeg = 0.0;
+	double trackingYaw = 0;
+	DGpuPose trackingOrigin;
 
 	void BeginOpenXRFrame(FRenderViewpoint &mainvp)
 	{
@@ -232,12 +235,7 @@ namespace
 		}
 
 		auto &xr = DGpuOpenXRSession::Get();
-		if (!xr.IsActive())
-		{
-			openxrCalibrated = false;
-			return; // no runtime installed, or the lifecycle in VulkanRenderDevice hasn't caught up yet
-		}
-
+		if (!xr.IsActive()) openxrCalibrated = false;
 		DGpuPose headPose;
 		if (!xr.BeginFrame(headPose))
 			return; // just a skipped frame (not focused yet, etc) - leave calibration alone
@@ -247,7 +245,8 @@ namespace
 
 		if (!openxrCalibrated)
 		{
-			openxrCalibrationYawDeg = mainvp.Angles.Yaw.Degrees() + yawDeg;
+			trackingOrigin = headPose;
+			openxrCalibrationYawDeg = yawDeg;
 			openxrCalibrated = true;
 		}
 
@@ -256,7 +255,8 @@ namespace
 		// would clip the scene for the old facing direction while rendering the new one.
 		// mainvp here is r_viewpoint for the real frame, not the live player actor, so this
 		// doesn't touch aim/movement/hitscan - just this frame's render.
-		mainvp.Angles.Yaw = DAngle::fromDeg(openxrCalibrationYawDeg - yawDeg);
+		trackingYaw = mainvp.Angles.Yaw.Degrees() + openxrCalibrationYawDeg;
+		mainvp.Angles.Yaw = DAngle::fromDeg(trackingYaw - yawDeg);
 		mainvp.Angles.Pitch = DAngle::fromDeg(-pitchDeg);
 		mainvp.Angles.Roll = DAngle::fromDeg(rollDeg);
 
@@ -271,11 +271,7 @@ namespace
 		openxrFrameActive = true;
 	}
 
-	// feeds this eye's real tracked position/fov into vrmi_openxr for GetProjection/GetViewShift
-	// to pick up. hwYawDeg is read fresh each eye (SetupView recomputes it from Angles.Yaw,
-	// which BeginOpenXRFrame already overrode above), so the position shift and the camera's
-	// actual look direction stay consistent with each other.
-	void ApplyOpenXREye(VREyeInfo &eye, int eyeIndex, double hwYawDeg)
+	void ApplyOpenXREye(VREyeInfo &eye, int eyeIndex)
 	{
 		if (!openxrFrameActive)
 		{
@@ -285,24 +281,14 @@ namespace
 
 		const DGpuEyeFrame &ef = DGpuOpenXRSession::Get().GetEye(eyeIndex);
 
-		// openxr: x = right, y = up, z = back (meters, absolute in the runtime's local space -
-		// this is real per-eye ipd *and* any physical lean/head movement, not just a fixed
-		// ipd constant). forward/back lean isn't applied to the world position yet - would
-		// need its own basis vector derived from hwYawDeg and there's no headset here to
-		// verify the sign against, so left at 0 rather than guess.
-		double rightMeters = vr_swap_eyes ? -ef.pose.px : ef.pose.px;
-		double upMeters = ef.pose.py;
-
-		double rightUnits = rightMeters * vr_hunits_per_meter;
-		double upUnits = upMeters * vr_hunits_per_meter;
-
-		// same right-vector convention GetViewShift's fallback formula already uses
-		// (dx = -cos(yaw), dy = sin(yaw) for a positive rightward shift), just reused here
-		// instead of re-derived so the sign is guaranteed consistent with every other mode.
-		double yaw = hwYawDeg * (M_PI / 180.0);
-		eye.mOverrideShift.X = -cos(yaw) * rightUnits;
-		eye.mOverrideShift.Y = sin(yaw) * rightUnits;
-		eye.mOverrideShift.Z = upUnits;
+		// Transform LOCAL once into the player's world basis. Eye positions
+		// already include head rotation, including the Z component of IPD.
+		double yaw = trackingYaw * (M_PI / 180.0);
+		double right = (ef.pose.px - trackingOrigin.px) * vr_hunits_per_meter;
+		double forward = (trackingOrigin.pz - ef.pose.pz) * vr_hunits_per_meter;
+		eye.mOverrideShift.X = cos(yaw) * forward + sin(yaw) * right;
+		eye.mOverrideShift.Y = sin(yaw) * forward - cos(yaw) * right;
+		eye.mOverrideShift.Z = (ef.pose.py - trackingOrigin.py) * vr_hunits_per_meter;
 
 		eye.mOverrideFovLeft = ef.fovLeft;
 		eye.mOverrideFovRight = ef.fovRight;
@@ -441,10 +427,10 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 
 	// Render (potentially) multiple views for stereo 3d
 	// Fixme. The view offsetting should be done with a static table and not require setup of the entire render state for the mode.
-	auto vrmode = VRMode::GetVRMode(mainview && toscreen);
-	const int eyeCount = vrmode->mEyeCount;
 	if (mainview && toscreen)
 		BeginOpenXRFrame(mainvp);
+	auto vrmode = VRMode::GetVRMode(mainview && toscreen && (vr_mode != VR_OPENXR || openxrFrameActive));
+	const int eyeCount = vrmode->mEyeCount;
 	if (mainview && toscreen)
 	{
 		if (VRSceneTimingEnabled()) screen->BeginSceneTiming();
@@ -478,7 +464,7 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 		di->Viewpoint.FieldOfView = DAngle::fromDeg(fov);	// Set the real FOV for the current scene (it's not necessarily the same as the global setting in r_viewpoint)
 
 		if (mainview && toscreen)
-			ApplyOpenXREye(vrmi_openxr.mEyes[eye_ix], eye_ix, vp.HWAngles.Yaw.Degrees());
+			ApplyOpenXREye(vrmi_openxr.mEyes[eye_ix], eye_ix);
 
 		// Stereo mode specific perspective projection
 		float inv_iso_dist = 1.0f;
@@ -551,7 +537,7 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 		}
 	}
 
-	if (openxrFrameActive)
+	if (mainview && toscreen && openxrFrameActive)
 		DGpuOpenXRSession::Get().EndFrame();
 
 	if (mainview && toscreen && VRSceneTimingEnabled())
@@ -570,7 +556,7 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 			double wall = bench.rows.empty() ? -1 : std::chrono::duration<double, std::milli>(start - bench.previous).count();
 			bench.previous = start;
 			bench.rows.push_back({wall, view, split, split ? screen->GetPeerFrameBuffer()->peerMirrorMs : 0,
-				handoffMs, gpu[0], split ? gpu[1] : -1, gpu[2], int(vr_target_hz), VRRenderScale});
+				handoffMs, gpu[0], split ? gpu[1] : -1, gpu[2], int(vr_target_hz), VRRenderScale, DGpuOpenXRSession::Get().PeriodMs()});
 
 		}
 		AdjustScale(eyeCount, split, gpu[2], gpu[1]);
@@ -588,7 +574,7 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 			auto primaryTime = screen->sceneGpuTimes[split].Report("frame");
 			FString peerTime = peer ? peer->sceneGpuTimes[split].Report("eye") : FString("n/a");
 			auto eyeTime = screen->eyeGpuTimes[split].Report("eye");
-			Printf("dual-GPU: gpu primary %s, primary eye %s, peer %s\n", primaryTime.GetChars(), eyeTime.GetChars(), peerTime.GetChars());
+			Printf("dual-GPU: gpu primary %s, primary eye %s, peer %s, XR period %.3f ms\n", primaryTime.GetChars(), eyeTime.GetChars(), peerTime.GetChars(), DGpuOpenXRSession::Get().PeriodMs());
 			frames[split] = 0;
 			total[split] = mirror[split] = handoff[split] = 0;
 		}

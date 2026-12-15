@@ -24,6 +24,7 @@ public:
 	std::set<std::string> EnabledDeviceExtensions;
 	VulkanDeviceFeatures EnabledFeatures;
 
+	bool TimelineEnabled = false;
 	VulkanPhysicalDevice PhysicalDevice;
 
 	std::shared_ptr<VulkanInstance> Instance;

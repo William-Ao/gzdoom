@@ -64,6 +64,7 @@
 CVAR(Bool, gl_scale_viewport, true, CVAR_ARCHIVE);
 
 EXTERN_CVAR(Int, vid_maxfps)
+#include "dgpu_openxr_session.h"
 CVAR(Int, vr_target_hz, 0, 0)
 CVAR(Bool, vr_auto_scale, false, 0)
 double VRRenderScale = 1;
@@ -107,7 +108,9 @@ void DFrameBuffer::Update()
 	int initialHeight = GetClientHeight();
 	int clientWidth = ViewportScaledWidth(initialWidth, initialHeight);
 	int clientHeight = ViewportScaledHeight(initialWidth, initialHeight);
-	if (!vr_auto_scale || vr_target_hz <= 0) VRRenderScale = 1;
+	auto &xr = DGpuOpenXRSession::Get();
+	xr.GetEyeRenderSize(clientWidth, clientHeight);
+	if (!vr_auto_scale || (!xr.IsActive() && vr_target_hz <= 0)) VRRenderScale = 1;
 	VRFullWidth = max(clientWidth, VID_MIN_WIDTH);
 	VRFullHeight = max(clientHeight, VID_MIN_HEIGHT);
 	clientWidth = int(clientWidth * VRRenderScale);
@@ -224,7 +227,7 @@ void DFrameBuffer::SetViewportRects(IntRect *bounds)
 	bool notScaled = ((mScreenViewport.width == ViewportScaledWidth(mScreenViewport.width, mScreenViewport.height)) &&
 		(mScreenViewport.width == ViewportScaledHeight(mScreenViewport.width, mScreenViewport.height)) &&
 		(ViewportPixelAspect() == 1.0));
-	if (VRRenderScale == 1 && gl_scale_viewport && !IsFullscreen() && notScaled)
+	if (!DGpuOpenXRSession::Get().HasSession() && VRRenderScale == 1 && gl_scale_viewport && !IsFullscreen() && notScaled)
 	{
 		mScreenViewport.width = mOutputLetterbox.width;
 		mScreenViewport.height = mOutputLetterbox.height;
@@ -272,6 +275,7 @@ void DFrameBuffer::FPSLimit()
 
 	static int rate = 0;
 	static steady_clock::time_point slot;
+	if (DGpuOpenXRSession::Get().IsActive()) { rate = 0; return; }
 	if (vr_target_hz > 0)
 	{
 		auto now = steady_clock::now();

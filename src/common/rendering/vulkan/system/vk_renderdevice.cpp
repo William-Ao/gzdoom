@@ -49,6 +49,7 @@
 #include <chrono>
 EXTERN_CVAR(Int, vr_mode)
 EXTERN_CVAR(Int, vr_target_hz)
+CVAR(Float, vr_xr_refresh, 0.f, 0)
 EXTERN_CVAR(Bool, vr_auto_scale)
 bool VRSceneTimingEnabled();
 
@@ -691,7 +692,7 @@ bool VulkanRenderDevice::WriteSceneTargetToPNG(const char *pngPath, double *cove
 
 DFrameBuffer *VulkanRenderDevice::GetPeerFrameBuffer()
 {
-	return mPeerDevice.get();
+	return vr_mode == VR_OPENXR && DGpuOpenXRSession::Get().WrongAdapter() ? nullptr : mPeerDevice.get();
 }
 
 // Mirror the primary's buffers so the split eye's draw lists and portal lines
@@ -703,16 +704,7 @@ bool VulkanRenderDevice::BeginPeerSceneReplay(DFrameBuffer *from)
 		return false;
 	// wait before reusing mapped buffers, leaving the primary free after submission
 	mCommands->WaitForCommands(false);
-	bool sharedSize = vr_auto_scale && vr_target_hz > 0;
-	if (sharedSize && vr_mode == VR_OPENXR) mSharedXRSize = true;
-	if (!sharedSize && mSharedXRSize)
-	{
-		int width, height;
-		if (vr_mode == VR_OPENXR && DGpuOpenXRSession::Get().GetEyeRenderSize(width, height))
-			SetPeerEyeRenderSize(width, height);
-		mSharedXRSize = false;
-	}
-	if ((sharedSize || (from->mPeerSceneRequest.IsEmpty() && vr_mode != VR_OPENXR)) &&
+	if (from->mPeerSceneRequest.IsEmpty() &&
 		(mScreenBuffers->GetWidth() != from->mScreenViewport.width || mScreenBuffers->GetHeight() != from->mScreenViewport.height))
 		SetPeerEyeRenderSize(from->mScreenViewport.width, from->mScreenViewport.height);
 	int w = mScreenBuffers->GetWidth(), h = mScreenBuffers->GetHeight();
@@ -880,25 +872,34 @@ static void UpdateOpenXRLifecycle(VulkanRenderDevice *device)
 	// frame - Init() isn't free to fail (creates+destroys an XrInstance) and calling it
 	// every frame with no runtime installed would be pure waste.
 	static bool wasOpenXR = false;
+	static auto retry = std::chrono::steady_clock::time_point{};
 	bool isOpenXR = (vr_mode == VR_OPENXR);
 
-	if (isOpenXR && !wasOpenXR)
+	auto &xr = DGpuOpenXRSession::Get();
+	auto now = std::chrono::steady_clock::now();
+	bool reconnect = xr.NeedsRestart() || retry != std::chrono::steady_clock::time_point{};
+	if (isOpenXR && (!wasOpenXR || (reconnect && now >= retry)))
 	{
-		auto &xr = DGpuOpenXRSession::Get();
 		int eyeWidth = 0, eyeHeight = 0;
 		// failure is fine, IsActive() just stays false
-		if (xr.Init(device) && device->GetPeerDevice() && xr.GetEyeRenderSize(eyeWidth, eyeHeight))
+		bool ready = xr.Init(device, [](const char *s) { Printf("[dgpu-openxr] %s\n", s); });
+		retry = {};
+		if (!ready && reconnect && !xr.WrongAdapter()) retry = now + std::chrono::seconds(5);
+		if (ready && device->GetPeerDevice() && xr.GetEyeRenderSize(eyeWidth, eyeHeight))
 			device->GetPeerDevice()->SetPeerEyeRenderSize(eyeWidth, eyeHeight);
 	}
 	else if (!isOpenXR && wasOpenXR)
-		DGpuOpenXRSession::Get().Shutdown();
+	{
+		retry = {};
+		xr.Shutdown();
+	}
 
+	if (isOpenXR) xr.SetRefresh(vr_xr_refresh);
 	wasOpenXR = isOpenXR;
 }
 
 void VulkanRenderDevice::Update()
 {
-	UpdateOpenXRLifecycle(this);
 
 	twoD.Reset();
 	Flush3D.Reset();
@@ -937,6 +938,7 @@ void VulkanRenderDevice::Update()
 	}
 	mCommands->UpdateGpuStats();
 
+	UpdateOpenXRLifecycle(this);
 	Super::Update();
 }
 

@@ -173,7 +173,8 @@ void VulkanDevice::CreateDevice()
 	{
 		VkPhysicalDeviceFeatures2 query{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &timeline };
 		vkGetPhysicalDeviceFeatures2(PhysicalDevice.Device, &query);
-		if (timeline.timelineSemaphore) *next = &timeline;
+		TimelineEnabled = timeline.timelineSemaphore != 0;
+		if (TimelineEnabled) *next = &timeline;
 	}
 
 	VkResult result = vkCreateDevice(PhysicalDevice.Device, &deviceCreateInfo, nullptr, &device);

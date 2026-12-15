@@ -166,7 +166,6 @@ private:
 
 	// true for a device built via the peer/offscreen constructor - the destructor checks
 	// this so tearing down a peer never touches the primary's OpenXR session.
-	bool mSharedXRSize = false;
 	bool mIsPeerDevice = false;
 
 	std::unique_ptr<VulkanRenderDevice> mPeerDevice;
