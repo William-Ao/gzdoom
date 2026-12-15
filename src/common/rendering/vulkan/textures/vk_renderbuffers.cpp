@@ -33,6 +33,11 @@
 
 VkRenderBuffers::VkRenderBuffers(VulkanRenderDevice* fb) : fb(fb)
 {
+	if (fb->eyeCaps.samples)
+	{
+		PipelineDepthStencilFormat = SceneDepthStencilFormat = fb->eyeCaps.depth;
+		SceneNormalFormat = fb->eyeCaps.normal;
+	}
 }
 
 VkRenderBuffers::~VkRenderBuffers()
@@ -44,6 +49,7 @@ VkSampleCountFlagBits VkRenderBuffers::GetBestSampleCount()
 	const auto &limits = fb->device->PhysicalDevice.Properties.Properties.limits;
 	VkSampleCountFlags deviceSampleCounts = limits.sampledImageColorSampleCounts & limits.sampledImageDepthSampleCounts & limits.sampledImageStencilSampleCounts;
 
+	if (fb->eyeCaps.samples) deviceSampleCounts &= fb->eyeCaps.samples;
 	int requestedSamples = clamp((int)gl_multisample, 0, 64);
 
 	int samples = 1;

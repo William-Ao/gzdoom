@@ -91,6 +91,7 @@ class PPRenderState
 {
 public:
 	bool PeerDevice = false;
+	bool SharedExposure = false;
 	virtual ~PPRenderState() = default;
 
 	virtual void PushGroup(const FString &name) = 0;
@@ -511,6 +512,7 @@ class PPCameraExposure
 public:
 	void Render(PPRenderState *renderstate, int sceneWidth, int sceneHeight);
 
+	PPTexture SharedTexture = { 1, 1, PixelFormat::R32f };
 	PPTexture CameraTexture = { 1, 1, PixelFormat::R32f };
 
 private:

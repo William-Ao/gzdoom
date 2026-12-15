@@ -96,7 +96,10 @@ void VkSamplerManager::CreateHWSamplers()
 		builder.MipmapMode(TexFilter[filter].mipfilter);
 		if (TexFilter[filter].mipmapping)
 		{
-			builder.Anisotropy(gl_texture_filter_anisotropic);
+			if (!fb->eyeCaps.samples)
+				builder.Anisotropy(gl_texture_filter_anisotropic);
+			else if (fb->eyeCaps.anisotropy >= 1)
+				builder.Anisotropy(clamp(float(gl_texture_filter_anisotropic), 1.0f, fb->eyeCaps.anisotropy));
 			builder.MaxLod(100.0f); // According to the spec this value is clamped so something high makes it usable for all textures.
 		}
 		else

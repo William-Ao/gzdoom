@@ -232,6 +232,48 @@ VulkanRenderDevice::~VulkanRenderDevice()
 		mCommands->DeleteFrameObjects();
 }
 
+static VulkanRenderDevice::EyeCaps CommonEyeCaps(VulkanDevice *a, VulkanDevice *b)
+{
+	VulkanRenderDevice::EyeCaps caps;
+	const auto &x = a->EnabledFeatures.Features;
+	const auto &y = b->EnabledFeatures.Features;
+	caps.clip = x.shaderClipDistance && y.shaderClipDistance;
+	caps.clampDepth = x.depthClamp && y.depthClamp;
+	if (x.samplerAnisotropy && y.samplerAnisotropy)
+		caps.anisotropy = min(a->PhysicalDevice.Properties.Properties.limits.maxSamplerAnisotropy,
+			b->PhysicalDevice.Properties.Properties.limits.maxSamplerAnisotropy);
+
+	auto counts = [&](VkFormat format, VkImageUsageFlags usage) -> VkSampleCountFlags {
+		VkSampleCountFlags mask = ~0u;
+		for (auto dev : { a, b })
+		{
+			VkImageFormatProperties props{};
+			if (vkGetPhysicalDeviceImageFormatProperties(dev->PhysicalDevice.Device, format, VK_IMAGE_TYPE_2D,
+				VK_IMAGE_TILING_OPTIMAL, usage | VK_IMAGE_USAGE_SAMPLED_BIT, 0, &props) != VK_SUCCESS)
+				return 0;
+			const auto &l = dev->PhysicalDevice.Properties.Properties.limits;
+			mask &= props.sampleCounts & l.sampledImageColorSampleCounts & l.sampledImageDepthSampleCounts &
+				l.sampledImageStencilSampleCounts & l.framebufferColorSampleCounts & l.framebufferDepthSampleCounts & l.framebufferStencilSampleCounts;
+		}
+		return mask;
+	};
+	const auto color = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+	const auto depth = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+	if (!counts(caps.depth, depth)) caps.depth = VK_FORMAT_D32_SFLOAT_S8_UINT;
+	if (!counts(caps.normal, color)) caps.normal = VK_FORMAT_R8G8B8A8_UNORM;
+	caps.samples = counts(caps.depth, depth) & counts(caps.normal, color) & counts(VK_FORMAT_R8G8B8A8_UNORM, color) &
+		counts(VK_FORMAT_R16G16B16A16_SFLOAT, color | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+	// The remaining pipeline, SSAO, palette and exposure targets are single-sample.
+	const auto transfer = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+	if (!(caps.samples & counts(VK_FORMAT_R32_SFLOAT, color | transfer) &
+		counts(VK_FORMAT_R16G16B16A16_SFLOAT, color | transfer) &
+		counts(VK_FORMAT_R16G16_SFLOAT, color) &
+		counts(VK_FORMAT_R16G16B16A16_SNORM, VK_IMAGE_USAGE_TRANSFER_DST_BIT) &
+		counts(VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_TRANSFER_DST_BIT) & VK_SAMPLE_COUNT_1_BIT))
+		throw std::runtime_error("no common scene/exposure formats");
+	return caps;
+}
+
 void VulkanRenderDevice::InitializeState()
 {
 	static bool first = true;
@@ -254,6 +296,60 @@ void VulkanRenderDevice::InitializeState()
 	glslversion = 4.50f;
 	uniformblockalignment = (unsigned int)device->PhysicalDevice.Properties.Properties.limits.minUniformBufferOffsetAlignment;
 	maxuniformblock = device->PhysicalDevice.Properties.Properties.limits.maxUniformBufferRange;
+
+	// dual-GPU bridge: if this machine has a second usable Vulkan device, stand up a peer
+	// for it now so texture/buffer duplication has somewhere to duplicate to later. safe to
+	// keep alive for the whole session now that ZVulkan uses a per-device dispatch table
+	// (see docs/milestones.md - a second VkDevice used to silently corrupt the primary's
+	// own Vulkan calls via volk's old global-only dispatch). never fatal if this fails - a
+	// peer is an optimization for stereo rendering, not something startup should die over.
+	if (!mIsPeerDevice)
+	{
+		auto logLuid = [](VulkanDevice *dev) {
+			VkPhysicalDeviceIDProperties id{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES };
+			VkPhysicalDeviceProperties2 props{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &id };
+			vkGetPhysicalDeviceProperties2(dev->PhysicalDevice.Device, &props);
+			if (id.deviceLUIDValid)
+			{
+				unsigned parts[2];
+				memcpy(parts, id.deviceLUID, sizeof(parts));
+				Printf("dual-GPU: device %s luid 0x%08X_0x%08X\n", props.properties.deviceName, parts[1], parts[0]);
+			}
+		};
+		logLuid(device.get());
+		// ray-traced lighting changes shader and descriptor layouts at startup and only the primary
+		// builds acceleration structures, so a peer would force it off for everyone. Players who turned
+		// it on keep it; the split eye just isn't available until it's off again.
+		int peerIndex = vk_raytrace ? -1 : FindPeerDeviceIndex(device->Instance, device.get());
+		if (vk_raytrace) Printf("dual-GPU: no peer device while vk_raytrace is on\n");
+		if (peerIndex >= 0)
+		{
+			try
+			{
+				auto peer = std::make_unique<VulkanRenderDevice>(device->Instance, peerIndex);
+				peer->eyeCaps = CommonEyeCaps(device.get(), peer->device.get());
+				// Stream buffers use screen's stride, even on the peer.
+				const auto &limits = peer->device->PhysicalDevice.Properties.Properties.limits;
+				peer->uniformblockalignment = uniformblockalignment = max((unsigned)uniformblockalignment, (unsigned)limits.minUniformBufferOffsetAlignment);
+				peer->maxuniformblock = maxuniformblock = min((unsigned)maxuniformblock, limits.maxUniformBufferRange);
+				peer->InitializePeerResources();
+				eyeCaps = peer->eyeCaps;
+				Printf("dual-GPU: common aniso<=%.1f MSAA mask=%#x depth=%d normal=%d clip=%d depthClamp=%d SSBO=on raytrace=off (query=%d/%d) shadowmap=off while the split eye is on (primary-only resources)\n",
+					eyeCaps.anisotropy, eyeCaps.samples, eyeCaps.depth, eyeCaps.normal, eyeCaps.clip, eyeCaps.clampDepth,
+					device->SupportsExtension(VK_KHR_RAY_QUERY_EXTENSION_NAME), peer->device->SupportsExtension(VK_KHR_RAY_QUERY_EXTENSION_NAME));
+				logLuid(peer->device.get());
+				Printf("dual-GPU: peer device ready (%s)\n", peer->DeviceName());
+				mPeerDevice = std::move(peer);
+			}
+			catch (const std::exception& e)
+			{
+				uniformblockalignment = (unsigned)device->PhysicalDevice.Properties.Properties.limits.minUniformBufferOffsetAlignment;
+				maxuniformblock = device->PhysicalDevice.Properties.Properties.limits.maxUniformBufferRange;
+				eyeCaps = {};
+				Printf(TEXTCOLOR_YELLOW "dual-GPU: peer device init failed (%s) - continuing single-GPU\n", e.what());
+			}
+		}
+	}
 
 	mCommands.reset(new VkCommandBufferManager(this));
 
@@ -285,44 +381,6 @@ void VulkanRenderDevice::InitializeState()
 #else
 	mRenderState.reset(new VkRenderState(this));
 #endif
-
-	// dual-GPU bridge: if this machine has a second usable Vulkan device, stand up a peer
-	// for it now so texture/buffer duplication has somewhere to duplicate to later. safe to
-	// keep alive for the whole session now that ZVulkan uses a per-device dispatch table
-	// (see docs/milestones.md - a second VkDevice used to silently corrupt the primary's
-	// own Vulkan calls via volk's old global-only dispatch). never fatal if this fails - a
-	// peer is an optimization for stereo rendering, not something startup should die over.
-	if (!mIsPeerDevice)
-	{
-		auto logLuid = [](VulkanDevice *dev) {
-			VkPhysicalDeviceIDProperties id{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES };
-			VkPhysicalDeviceProperties2 props{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &id };
-			vkGetPhysicalDeviceProperties2(dev->PhysicalDevice.Device, &props);
-			if (id.deviceLUIDValid)
-			{
-				unsigned parts[2];
-				memcpy(parts, id.deviceLUID, sizeof(parts));
-				Printf("dual-GPU: device %s luid 0x%08X_0x%08X\n", props.properties.deviceName, parts[1], parts[0]);
-			}
-		};
-		logLuid(device.get());
-		int peerIndex = FindPeerDeviceIndex(device->Instance, device.get());
-		if (peerIndex >= 0)
-		{
-			try
-			{
-				auto peer = std::make_unique<VulkanRenderDevice>(device->Instance, peerIndex);
-				peer->InitializePeerResources();
-				logLuid(peer->device.get());
-				Printf("dual-GPU: peer device ready (%s)\n", peer->DeviceName());
-				mPeerDevice = std::move(peer);
-			}
-			catch (const std::exception& e)
-			{
-				Printf(TEXTCOLOR_YELLOW "dual-GPU: peer device init failed (%s) - continuing single-GPU\n", e.what());
-			}
-		}
-	}
 }
 
 // Offscreen scene and post-processing resources. Only the primary presents.
@@ -338,8 +396,6 @@ void VulkanRenderDevice::InitializePeerResources()
 
 	hwcaps = RFL_SHADER_STORAGE_BUFFER | RFL_BUFFER_STORAGE;
 	glslversion = 4.50f;
-	uniformblockalignment = (unsigned int)device->PhysicalDevice.Properties.Properties.limits.minUniformBufferOffsetAlignment;
-	maxuniformblock = device->PhysicalDevice.Properties.Properties.limits.maxUniformBufferRange;
 
 	mCommands.reset(new VkCommandBufferManager(this));
 	mSamplerManager.reset(new VkSamplerManager(this));
@@ -867,6 +923,18 @@ void VulkanRenderDevice::Update()
 	Flush3D.Unclock();
 
 	mCommands->WaitForCommands(true);
+	if (exposurePending)
+	{
+		auto data = exposureReadback->Map(0, sizeof(float));
+		if (data)
+		{
+			if (vmaInvalidateAllocation(device->allocator, exposureReadback->allocation, 0, VK_WHOLE_SIZE) == VK_SUCCESS)
+				memcpy(&sharedExposure, data, sizeof(float));
+			exposureReadback->Unmap();
+		}
+		mPeerDevice->sharedExposure = sharedExposure;
+		exposurePending = false;
+	}
 	mCommands->UpdateGpuStats();
 
 	Super::Update();
@@ -993,6 +1061,7 @@ IDataBuffer *VulkanRenderDevice::CreateDataBuffer(int bindingpoint, bool ssbo, b
 
 void VulkanRenderDevice::SetTextureFilterMode()
 {
+	if (mPeerDevice) mPeerDevice->SetTextureFilterMode();
 	if (mSamplerManager)
 	{
 		mDescriptorSetManager->ResetHWTextureSets();
@@ -1249,5 +1318,6 @@ void VulkanRenderDevice::SetSceneRenderTarget(bool useSSAO)
 
 bool VulkanRenderDevice::RaytracingEnabled()
 {
-	return vk_raytrace && device->SupportsExtension(VK_KHR_RAY_QUERY_EXTENSION_NAME);
+	// SetLevelMesh only populates the primary acceleration structure.
+	return !eyeCaps.samples && vk_raytrace && device->SupportsExtension(VK_KHR_RAY_QUERY_EXTENSION_NAME);
 }

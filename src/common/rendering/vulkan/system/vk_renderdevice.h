@@ -31,6 +31,19 @@ class VulkanRenderDevice : public SystemBaseFrameBuffer
 public:
 	std::shared_ptr<VulkanDevice> device;
 
+	struct EyeCaps
+	{
+		VkSampleCountFlags samples = 0; // zero means unpaired
+		VkFormat depth = VK_FORMAT_D24_UNORM_S8_UINT;
+		VkFormat normal = VK_FORMAT_A2R10G10B10_UNORM_PACK32;
+		float anisotropy = 0;
+		bool clip = true, clampDepth = true;
+	} eyeCaps;
+
+	std::unique_ptr<VulkanBuffer> exposureReadback;
+	bool exposurePending = false;
+	float sharedExposure = 1.0f;
+
 	VkCommandBufferManager* GetCommands() { return mCommands.get(); }
 	VkShaderManager *GetShaderManager() { return mShaderManager.get(); }
 	VkSamplerManager *GetSamplerManager() { return mSamplerManager.get(); }

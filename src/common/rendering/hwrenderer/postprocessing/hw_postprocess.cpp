@@ -96,7 +96,7 @@ void PPBloom::RenderBloom(PPRenderState *renderstate, int sceneWidth, int sceneH
 	renderstate->Uniforms.Set(extractUniforms);
 	renderstate->Viewport = level0.Viewport;
 	renderstate->SetInputCurrent(0, PPFilterMode::Linear);
-	renderstate->SetInputTexture(1, &hw_postprocess.exposure.CameraTexture);
+	renderstate->SetInputTexture(1, renderstate->SharedExposure ? &hw_postprocess.exposure.SharedTexture : &hw_postprocess.exposure.CameraTexture);
 	renderstate->SetOutputTexture(&level0.VTexture);
 	renderstate->SetNoBlend();
 	renderstate->Draw();
@@ -1128,7 +1128,8 @@ void PPCustomShaderInstance::AddUniformField(size_t &offset, const FString &name
 
 void Postprocess::Pass1(PPRenderState* state, int fixedcm, int sceneWidth, int sceneHeight)
 {
-	exposure.Render(state, sceneWidth, sceneHeight);
+	if (!state->SharedExposure || !state->PeerDevice)
+		exposure.Render(state, sceneWidth, sceneHeight);
 	customShaders.Run(state, "beforebloom");
 	bloom.RenderBloom(state, sceneWidth, sceneHeight, fixedcm);
 }

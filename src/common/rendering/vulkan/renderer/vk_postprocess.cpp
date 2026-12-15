@@ -42,6 +42,7 @@
 #include "flatvertices.h"
 #include "r_videoscale.h"
 
+EXTERN_CVAR(Bool, vr_peer_eye)
 EXTERN_CVAR(Int, gl_dither_bpc)
 
 VkPostprocess::VkPostprocess(VulkanRenderDevice* fb) : fb(fb)
@@ -71,7 +72,37 @@ void VkPostprocess::PostProcessScene(int fixedcm, float flash, const std::functi
 
 	VkPPRenderState renderstate(fb);
 
+	// Both eyes sample the last completed primary frame, separate from the blend target.
+	renderstate.SharedExposure = gl_bloom && vr_peer_eye && (renderstate.PeerDevice || fb->GetPeerDevice()) && VRMode::GetVRMode()->mEyeCount > 1;
+	if (renderstate.SharedExposure)
+	{
+		fb->GetRenderState()->EndRenderPass();
+		auto cmd = fb->GetCommands()->GetDrawCommands();
+		auto shared = fb->GetTextureManager()->GetTexture(PPTextureType::PPTexture, &hw_postprocess.exposure.SharedTexture);
+		VkImageTransition().AddImage(shared, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, true).Execute(cmd);
+		VkClearColorValue value{};
+		value.float32[0] = fb->sharedExposure;
+		VkImageSubresourceRange range{ VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+		cmd->clearColorImage(shared->Image->image, shared->Layout, &value, 1, &range);
+	}
+
 	hw_postprocess.Pass1(&renderstate, fixedcm, sceneWidth, sceneHeight);
+	if (renderstate.SharedExposure && !renderstate.PeerDevice && !fb->exposurePending)
+	{
+		fb->GetRenderState()->EndRenderPass();
+		if (!fb->exposureReadback)
+			fb->exposureReadback = BufferBuilder().Size(sizeof(float))
+				.Usage(VK_BUFFER_USAGE_TRANSFER_DST_BIT, VMA_MEMORY_USAGE_GPU_TO_CPU).Create(fb->device.get());
+		auto cmd = fb->GetCommands()->GetDrawCommands();
+		auto camera = fb->GetTextureManager()->GetTexture(PPTextureType::PPTexture, &hw_postprocess.exposure.CameraTexture);
+		VkImageTransition().AddImage(camera, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, false).Execute(cmd);
+		VkBufferImageCopy region{};
+		region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+		region.imageExtent = { 1, 1, 1 };
+		cmd->copyImageToBuffer(camera->Image->image, camera->Layout, fb->exposureReadback->buffer, 1, &region);
+		VkImageTransition().AddImage(camera, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, false).Execute(cmd);
+		fb->exposurePending = true;
+	}
 	SetActiveRenderTarget();
 	afterBloomDrawEndScene2D();
 	hw_postprocess.Pass2(&renderstate, fixedcm, flash, sceneWidth, sceneHeight);

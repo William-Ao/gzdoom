@@ -320,7 +320,7 @@ std::unique_ptr<VulkanPipeline> VkRenderPassSetup::CreatePipeline(const VkPipeli
 	builder.Topology(vktopology[key.DrawType]);
 	builder.DepthStencilEnable(key.DepthTest, key.DepthWrite, key.StencilTest);
 	builder.DepthFunc(depthfunc2vk[key.DepthFunc]);
-	if (fb->device->EnabledFeatures.Features.depthClamp)
+	if (fb->eyeCaps.clampDepth && fb->device->EnabledFeatures.Features.depthClamp)
 		builder.DepthClampEnable(key.DepthClamp);
 	builder.DepthBias(key.DepthBias, 0.0f, 0.0f, 0.0f);
 
