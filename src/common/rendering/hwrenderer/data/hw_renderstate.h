@@ -711,6 +711,9 @@ public:
 		mPassType = passType;
 	}
 
+	// the framebuffer this state draws for, or null for the global screen (see mOwnerFB)
+	DFrameBuffer *GetOwnerFB() const { return mOwnerFB; }
+
 	EPassType GetPassType()
 	{
 		return mPassType;

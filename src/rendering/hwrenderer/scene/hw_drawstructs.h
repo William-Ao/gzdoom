@@ -28,6 +28,8 @@ class VSMatrix;
 struct FSpriteModelFrame;
 struct particle_t;
 class FRenderState;
+class FLightBuffer;
+class FFlatVertexBuffer;
 struct HWDecal;
 struct FSection;
 enum area_t : int;
@@ -224,7 +226,9 @@ public:
 	bool SplitWallComplex(HWWallDispatcher* di, sector_t* frontsector, bool translucent, float& maplightbottomleft, float& maplightbottomright);
 	void SplitWall(HWWallDispatcher* di, sector_t* frontsector, bool translucent);
 
-	void SetupLights(HWDrawInfo* di, FDynLightData& lightdata);
+	// `lights`: the buffer to upload into, null for screen->mLights. at draw time this is
+	// the buffer of the device the render state draws for (the dual-GPU peer replays these).
+	void SetupLights(HWDrawInfo* di, FDynLightData& lightdata, FLightBuffer* lights = nullptr);
 
 	void MakeVertices(bool nosplit);
 
@@ -333,7 +337,7 @@ public:
 	int dynlightindex;
 
 	void CreateSkyboxVertices(FFlatVertex *buffer);
-	void SetupLights(HWDrawInfo *di, FDynLightData &lightdata, int portalgroup);
+	void SetupLights(HWDrawInfo *di, FDynLightData &lightdata, int portalgroup, FLightBuffer* lights = nullptr);
 
 	void PutFlat(HWDrawInfo *di, bool fog = false);
 	void Process(HWDrawInfo *di, sector_t * model, int whichplane, bool notexture);
@@ -399,7 +403,8 @@ public:
 
 public:
 
-	void CreateVertices(HWDrawInfo *di);
+	// `vbuf`: where to allocate, null for screen->mVertexData (see SetupLights above)
+	void CreateVertices(HWDrawInfo *di, FFlatVertexBuffer* vbuf = nullptr);
 	void PutSprite(HWDrawInfo *di, bool translucent);
 	void Process(HWDrawInfo *di, AActor* thing,sector_t * sector, area_t in_area, int thruportal = false, bool isSpriteShadow = false);
 	void ProcessParticle(HWDrawInfo *di, particle_t *particle, sector_t *sector, class DVisualThinker *spr);//, int shade, int fakeside)

@@ -399,7 +399,7 @@ static float HalfToFloat(uint16_t h)
 // peer's managers, vertices from the peer's own FFlatVertexBuffer, all on the second GPU.
 // returns true if the drawn half came back as something other than the clear color and
 // the undrawn half came back as the clear color.
-bool VulkanRenderDevice::DrawPeerTestQuad(FGameTexture *tex)
+bool VulkanRenderDevice::DrawPeerTestQuad(FGameTexture *tex, int clampmode)
 {
 	if (!mIsPeerDevice || !tex)
 		return false;
@@ -441,7 +441,7 @@ bool VulkanRenderDevice::DrawPeerTestQuad(FGameTexture *tex)
 	rs.AlphaFunc(Alpha_GEqual, 0.f);
 	// the ordinary texture path: this render state belongs to the peer, so it resolves the
 	// peer's own material for the texture (FGameTexture::PeerMaterial), creating it on first use
-	rs.SetMaterial(tex, UF_None, 0, CLAMP_XY_NOMIP, 0, -1);
+	rs.SetMaterial(tex, UF_None, 0, clampmode, 0, -1);
 
 	auto verts = mVertexData->AllocVertices(4);
 	float half = (float)(w / 2);
@@ -551,13 +551,27 @@ bool VulkanRenderDevice::DrawPeer2D(F2DDrawer *drawer, const char *pngPath)
 	::Draw2D(drawer, *mRenderState, 0, 0, w, h, this);
 	mRenderState->EndRenderPass();
 
+	double covered = 0;
+	bool saved = WriteSceneTargetToPNG(pngPath, &covered);
+	Printf("dual-GPU: peer 2D pass drew %u commands, covered %.1f%% of the %dx%d target, %u peer materials; %s %s\n",
+		drawer->mData.Size(), 100.0 * covered, w, h, (unsigned)mDescriptorSetManager->MaterialCount(),
+		saved ? "wrote" : "FAILED to write", pngPath);
+	return saved;
+}
+
+// Ends the peer's frame (after its render pass is closed), copies the whole eye target back
+// and writes it as an 8-bit PNG. `covered` gets the fraction of pixels that aren't the
+// magenta clear colour. Used by the 2D and 3D replays.
+bool VulkanRenderDevice::WriteSceneTargetToPNG(const char *pngPath, double *covered)
+{
+	int w = mScreenBuffers->GetWidth(), h = mScreenBuffers->GetHeight();
 	VkImageTransition()
 		.AddImage(&mScreenBuffers->SceneColor, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, false)
 		.Execute(mCommands->GetDrawCommands());
 	auto staging = BufferBuilder()
 		.Size((size_t)w * h * 8)
 		.Usage(VK_BUFFER_USAGE_TRANSFER_DST_BIT, VMA_MEMORY_USAGE_GPU_TO_CPU)
-		.DebugName("DrawPeer2D")
+		.DebugName("WriteSceneTargetToPNG")
 		.Create(device.get());
 	VkBufferImageCopy region = {};
 	region.imageExtent.width = w;
@@ -573,11 +587,11 @@ bool VulkanRenderDevice::DrawPeer2D(F2DDrawer *drawer, const char *pngPath)
 	mRenderState->EndFrame();
 	mCommands->WaitForCommands(false);
 
-	// rgba16f -> rgb8, counting how much of the frame the 2D pass actually covered. the
-	// scene target is stored bottom row first (the present pass flips it), so flip here too.
+	// rgba16f -> rgb8. the scene target is stored bottom row first (the present pass flips
+	// it), so flip here too.
 	std::vector<uint8_t> rgb((size_t)w * h * 3);
 	const uint16_t *src = (const uint16_t*)staging->Map(0, (size_t)w * h * 8);
-	size_t covered = 0;
+	size_t n = 0;
 	for (size_t i = 0; i < (size_t)w * h; i++)
 	{
 		float c[3];
@@ -588,16 +602,120 @@ bool VulkanRenderDevice::DrawPeer2D(F2DDrawer *drawer, const char *pngPath)
 			rgb[out + k] = (uint8_t)clamp(c[k] * 255.0f + 0.5f, 0.0f, 255.0f);
 		}
 		if (!(fabsf(c[0] - 1) < 0.01f && fabsf(c[1]) < 0.01f && fabsf(c[2] - 1) < 0.01f))
-			covered++;
+			n++;
 	}
 	staging->Unmap();
+	if (covered) *covered = (double)n / ((double)w * h);
 
 	std::unique_ptr<FileWriter> file(FileWriter::Open(pngPath));
-	bool saved = file && M_CreatePNG(file.get(), rgb.data(), nullptr, SS_RGB, w, h, w * 3, 1.0f) && M_FinishPNG(file.get());
-	Printf("dual-GPU: peer 2D pass drew %u commands, covered %.1f%% of the %dx%d target, %u peer materials; %s %s\n",
-		drawer->mData.Size(), 100.0 * covered / ((double)w * h), w, h, (unsigned)mDescriptorSetManager->MaterialCount(),
-		saved ? "wrote" : "FAILED to write", pngPath);
+	return file && M_CreatePNG(file.get(), rgb.data(), nullptr, SS_RGB, w, h, w * 3, 1.0f) && M_FinishPNG(file.get());
+}
+
+DFrameBuffer *VulkanRenderDevice::GetPeerFrameBuffer()
+{
+	return mPeerDevice.get();
+}
+
+// The 3D half of the dual-GPU replay. The primary has just drawn one eye's scene; its draw
+// lists (HWDrawInfo) are still alive and carry raw indices into the primary's flat vertex,
+// light and bone buffers. Mirroring those buffers here makes every index valid on the peer,
+// so the stock RenderScene/RenderTranslucent can run again against this device's render
+// state (ReplaySceneOnPeer in hw_entrypoint.cpp). Draw-time allocations (wall lights,
+// sprite vertices) go to this device's buffers on their own, via FRenderState's owner.
+// Opens the render pass on the eye target, cleared to magenta so anything the replay
+// doesn't cover (sky, portals: not replayed yet) shows up.
+bool VulkanRenderDevice::BeginPeerSceneReplay(DFrameBuffer *from)
+{
+	if (!mIsPeerDevice || !from)
+		return false;
+	int w = mScreenBuffers->GetWidth(), h = mScreenBuffers->GetHeight();
+	if (w <= 0 || h <= 0)
+	{
+		Printf("dual-GPU: peer render target not allocated yet\n");
+		return false;
+	}
+	if (mScreenBuffers->GetSceneSamples() != VK_SAMPLE_COUNT_1_BIT)
+	{
+		Printf("dual-GPU: peer scene target is multisampled, can't read it back (set gl_multisample 1)\n");
+		return false;
+	}
+
+	mVertexData->MirrorFrom(*from->mVertexData);
+	if (!mLights->MirrorFrom(*from->mLights) || !mBones->MirrorFrom(*from->mBones))
+	{
+		Printf("dual-GPU: light/bone buffers aren't storage buffers on both devices, can't mirror them\n");
+		return false;
+	}
+
+	mScreenViewport = { 0, 0, w, h };
+	mSceneViewport = { 0, 0, w, h };
+	mViewpoints->Clear();
+	mCommands->BeginFrame();
+	mTextureManager->BeginFrame();
+	mRenderState->BeginFrame();
+	mDescriptorSetManager->BeginFrame();
+
+	mSceneClearColor[0] = 1.0f; mSceneClearColor[1] = 0.0f; mSceneClearColor[2] = 1.0f; mSceneClearColor[3] = 1.0f;
+	VkImageTransition()
+		.AddImage(&mScreenBuffers->SceneColor, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, false)
+		.Execute(mCommands->GetDrawCommands());
+	SetSceneRenderTarget(false);
+
+	auto &rs = *mRenderState;
+	// a fresh render state leaves the texture mode at -1 (unset), and walls and flats never
+	// set it themselves - the primary's state already holds TM_NORMAL from earlier in its
+	// frame. as a raw -1 every TEXF_* bit is on in the shader, so the placeholder detail
+	// layer multiplied every wall and flat to black.
+	rs.SetTextureMode(TM_NORMAL);
+	rs.SetPassType(NORMAL_PASS);
+	rs.EnableDrawBuffers(1, false);
+	rs.SetVertexBuffer(mVertexData);
+	rs.SetScissor(0, 0, -1, -1);
+	rs.Clear(CT_Color | CT_Depth | CT_Stencil);
+	rs.SetViewport(0, 0, w, h);
+	rs.SetScissor(0, 0, w, h);
+	rs.EnableMultisampling(true);
+	rs.EnableDepthTest(true);
+	rs.EnableStencil(true);
+	rs.SetStencil(0, SOP_Keep, SF_AllOn);
+	return true;
+}
+
+bool VulkanRenderDevice::EndPeerSceneReplay(const char *pngPath)
+{
+	if (!mIsPeerDevice)
+		return false;
+	mRenderState->EndRenderPass();
+	double covered = 0;
+	bool saved = WriteSceneTargetToPNG(pngPath, &covered);
+	Printf("dual-GPU: peer 3D replay covered %.1f%% of the %dx%d target, %u peer materials, %u vertices mirrored; %s %s\n",
+		100.0 * covered, mScreenBuffers->GetWidth(), mScreenBuffers->GetHeight(), (unsigned)mDescriptorSetManager->MaterialCount(),
+		(unsigned)mVertexData->mCurIndex, saved ? "wrote" : "FAILED to write", pngPath);
 	return saved;
+}
+
+// vr_peer_draw3d [file.png] [width] [height]: the next main view replays its (last) eye's
+// scene on the peer and writes the peer's eye target. with a size, the target is
+// (re)allocated at that size first - use the window's size to compare against a screenshot
+// with the same aspect ratio. otherwise 512x512 if nothing allocated it yet.
+CCMD(vr_peer_draw3d)
+{
+	auto fb = dynamic_cast<VulkanRenderDevice*>(screen);
+	auto peer = fb ? fb->GetPeerDevice() : nullptr;
+	if (!peer)
+	{
+		Printf("dual-GPU: no peer device (single GPU, or the peer failed to build)\n");
+		return;
+	}
+	if (argv.argc() > 2)
+	{
+		int width = atoi(argv[2]);
+		int height = argv.argc() > 3 ? atoi(argv[3]) : width;
+		peer->SetPeerEyeRenderSize(width, height);
+	}
+	else if (peer->GetBuffers()->GetWidth() <= 0)
+		peer->SetPeerEyeRenderSize(512, 512);
+	fb->mPeerSceneRequest = argv.argc() > 1 ? argv[1] : "peer3d.png";
 }
 
 // vr_peer_draw2d [file.png] [size]: at the end of the next frame, re-renders that frame's 2D
@@ -620,7 +738,8 @@ CCMD(vr_peer_draw2d)
 	fb->mPeer2DRequest = argv.argc() > 1 ? argv[1] : "peer2d.png";
 }
 
-// vr_peer_drawtest [texture] [size]: runs DrawPeerTestQuad on the peer. without an OpenXR
+// vr_peer_drawtest [texture] [size] [clampmode]: runs DrawPeerTestQuad on the peer (clampmode
+// is a CLAMP_* value, default CLAMP_XY_NOMIP). without an OpenXR
 // session (no headset) the peer's eye target isn't allocated, so it allocates one at
 // `size` x `size` (default 512) first.
 CCMD(vr_peer_drawtest)
@@ -645,7 +764,7 @@ CCMD(vr_peer_drawtest)
 		int size = argv.argc() > 2 ? atoi(argv[2]) : 512;
 		peer->SetPeerEyeRenderSize(size, size);
 	}
-	peer->DrawPeerTestQuad(tex);
+	peer->DrawPeerTestQuad(tex, argv.argc() > 3 ? atoi(argv[3]) : CLAMP_XY_NOMIP);
 }
 
 static void UpdateOpenXRLifecycle(VulkanRenderDevice *device)

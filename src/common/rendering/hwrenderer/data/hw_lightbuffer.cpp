@@ -142,5 +142,19 @@ int FLightBuffer::GetBinding(unsigned int index, size_t* pOffset, size_t* pSize)
 	return (index - offset);
 }
 
-
-
+// dual-GPU: see FFlatVertexBuffer::MirrorFrom. Only valid between two shader storage
+// buffers - with uniform buffers the block layout depends on each device's alignment.
+bool FLightBuffer::MirrorFrom(FLightBuffer &src)
+{
+	if (!mBufferType || !src.mBufferType || mBufferSize != src.mBufferSize)
+		return false;
+	unsigned count = src.mIndex;
+	if (count > mBufferSize) count = mBufferSize;
+	Map();
+	src.Map();
+	memcpy(mBuffer->Memory(), src.mBuffer->Memory(), count * ELEMENT_SIZE);
+	src.Unmap();
+	Unmap();
+	mIndex = count;
+	return true;
+}

@@ -287,7 +287,8 @@ void HWSprite::DrawSprite(HWDrawInfo *di, FRenderState &state, bool translucent)
 
 			if (screen->BuffersArePersistent())
 			{
-				CreateVertices(di);
+				// into the vertex buffer of the device this state draws for (dual-GPU peer replay)
+				CreateVertices(di, (state.GetOwnerFB() ? state.GetOwnerFB() : screen)->mVertexData);
 			}
 			if (polyoffset)
 			{
@@ -305,6 +306,11 @@ void HWSprite::DrawSprite(HWDrawInfo *di, FRenderState &state, bool translucent)
 				state.Draw(DT_TriangleStrip, vertexindex, 4);
 				state.SetTextureMode(TM_NORMAL);
 			}
+		}
+		else if (state.GetOwnerFB() && state.GetOwnerFB()->GetDeviceIndex() != 0)
+		{
+			// models' vertex buffers only exist on the primary so far, so the dual-GPU peer
+			// skips them when it replays the primary's draw lists
 		}
 		else
 		{
@@ -624,13 +630,13 @@ inline void HWSprite::PutSprite(HWDrawInfo *di, bool translucent)
 //
 //==========================================================================
 
-void HWSprite::CreateVertices(HWDrawInfo *di)
+void HWSprite::CreateVertices(HWDrawInfo *di, FFlatVertexBuffer* vbuf)
 {
 	if (modelframe == nullptr)
 	{
 		FVector3 v[4];
 		polyoffset = CalculateVertices(di, v, &di->Viewpoint.Pos);
-		auto vert = screen->mVertexData->AllocVertices(4);
+		auto vert = (vbuf ? vbuf : screen->mVertexData)->AllocVertices(4);
 		auto vp = vert.first;
 		vertexindex = vert.second;
 

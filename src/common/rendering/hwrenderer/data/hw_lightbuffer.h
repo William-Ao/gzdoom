@@ -34,6 +34,8 @@ public:
 	~FLightBuffer();
 	void Clear();
 	int UploadLights(FDynLightData &data);
+	// dual-GPU: copy everything `src` uploaded so far, so its light indices are valid here
+	bool MirrorFrom(FLightBuffer &src);
 	void Map() { mBuffer->Map(); }
 	void Unmap() { mBuffer->Unmap(); }
 	unsigned int GetBlockSize() const { return mBlockSize; }

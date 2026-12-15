@@ -180,3 +180,30 @@ void FFlatVertexBuffer::Copy(int start, int count)
 	mVertexBuffer = old;
 }
 
+//==========================================================================
+//
+// dual-GPU: the peer replays draw lists the primary built, and those carry
+// raw indices into the primary's vertex and index buffers (level geometry,
+// moved sector planes, and everything allocated this frame). Copying the
+// used range keeps every one of those indices valid on the peer. The level
+// index data only lives in ibo_data on the CPU side, so it's re-uploaded
+// whenever it changed size (a new level).
+//
+//==========================================================================
+
+void FFlatVertexBuffer::MirrorFrom(FFlatVertexBuffer &src)
+{
+	unsigned count = src.mCurIndex;
+	if (count > BUFFER_SIZE) count = BUFFER_SIZE;
+	memcpy(GetBuffer(0), src.GetBuffer(0), count * sizeof(FFlatVertex));
+	mVertexBuffer->Upload(0, count * sizeof(FFlatVertex));
+	mCurIndex = count;
+	mIndex = src.mIndex;
+	mNumReserved = src.mNumReserved;
+
+	if (src.ibo_data.Size() > 0 && src.ibo_data.Size() != ibo_data.Size())
+	{
+		ibo_data = src.ibo_data;
+		mIndexBuffer->SetData(ibo_data.Size() * sizeof(uint32_t), &ibo_data[0], BufferUsageType::Static);
+	}
+}

@@ -31,6 +31,8 @@ public:
 
 	void Clear();
 	int UploadBones(const TArray<VSMatrix> &bones);
+	// dual-GPU: copy everything `src` uploaded so far, so its bone indices are valid here
+	bool MirrorFrom(BoneBuffer &src);
 	void Map() { mBuffer->Map(); }
 	void Unmap() { mBuffer->Unmap(); }
 	unsigned int GetBlockSize() const { return mBlockSize; }

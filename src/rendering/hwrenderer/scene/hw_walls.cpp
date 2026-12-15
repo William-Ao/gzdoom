@@ -367,7 +367,8 @@ void HWWall::DrawWall(HWWallDispatcher*di, FRenderState &state, bool translucent
 	{
 		if (di->di && di->Level->HasDynamicLights && !di->isFullbrightScene() && texture != nullptr)
 		{
-			SetupLights(di->di, lightdata);
+			auto fb = state.GetOwnerFB() ? state.GetOwnerFB() : screen;
+			SetupLights(di->di, lightdata, fb->mLights);
 		}
 		MakeVertices(!!(flags & HWWall::HWF_TRANSLUCENT));
 	}
@@ -402,7 +403,7 @@ void HWWall::DrawWall(HWWallDispatcher*di, FRenderState &state, bool translucent
 //
 //==========================================================================
 
-void HWWall::SetupLights(HWDrawInfo*di, FDynLightData &lightdata)
+void HWWall::SetupLights(HWDrawInfo*di, FDynLightData &lightdata, FLightBuffer* lights)
 {
 	lightdata.Clear();
 
@@ -552,7 +553,7 @@ void HWWall::SetupLights(HWDrawInfo*di, FDynLightData &lightdata)
 		}
 	}
 
-	dynlightindex = screen->mLights->UploadLights(lightdata);
+	dynlightindex = (lights ? lights : screen->mLights)->UploadLights(lightdata);
 }
 
 

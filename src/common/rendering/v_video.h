@@ -230,6 +230,16 @@ public:
 	// which per-device slot this framebuffer's textures and materials use - 0 unless this
 	// is a dual-GPU peer (see VulkanRenderDevice).
 	virtual int GetDeviceIndex() const { return 0; }
+	// dual-GPU 3D replay (see VulkanRenderDevice::BeginPeerSceneReplay and
+	// ReplaySceneOnPeer in hw_entrypoint.cpp). the peer framebuffer, if any (primary only);
+	// copy `from`'s per-frame scene buffers onto this peer and open a render pass on its eye
+	// target; then close it and write the target to a PNG.
+	virtual DFrameBuffer *GetPeerFrameBuffer() { return nullptr; }
+	virtual bool BeginPeerSceneReplay(DFrameBuffer *from) { return false; }
+	virtual bool EndPeerSceneReplay(const char *pngPath) { return false; }
+	// set by vr_peer_draw3d: the next main view replays its last eye's scene on the peer
+	// and writes it here
+	FString mPeerSceneRequest;
 	virtual void PrecacheMaterial(FMaterial *mat, int translation) {}
 	virtual FMaterial* CreateMaterial(FGameTexture* tex, int scaleflags);
 	virtual void BeginFrame() {}

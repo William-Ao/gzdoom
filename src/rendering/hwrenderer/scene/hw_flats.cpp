@@ -148,7 +148,7 @@ void HWFlat::CreateSkyboxVertices(FFlatVertex *vert)
 //
 //==========================================================================
 
-void HWFlat::SetupLights(HWDrawInfo *di, FDynLightData &lightdata, int portalgroup)
+void HWFlat::SetupLights(HWDrawInfo *di, FDynLightData &lightdata, int portalgroup, FLightBuffer* lights)
 {
 	Plane p;
 
@@ -189,7 +189,7 @@ void HWFlat::SetupLights(HWDrawInfo *di, FDynLightData &lightdata, int portalgro
 		}
 	}
 
-	dynlightindex = screen->mLights->UploadLights(lightdata);
+	dynlightindex = (lights ? lights : screen->mLights)->UploadLights(lightdata);
 }
 
 //==========================================================================
@@ -202,7 +202,8 @@ void HWFlat::DrawSubsectors(HWDrawInfo *di, FRenderState &state)
 {
 	if (di->Level->HasDynamicLights && screen->BuffersArePersistent() && !di->isFullbrightScene())
 	{
-		SetupLights(di, lightdata, sector->PortalGroup);
+		auto fb = state.GetOwnerFB() ? state.GetOwnerFB() : screen;
+		SetupLights(di, lightdata, sector->PortalGroup, fb->mLights);
 	}
 	state.SetLightIndex(dynlightindex);
 
@@ -372,11 +373,14 @@ void HWFlat::DrawFlat(HWDrawInfo *di, FRenderState &state, bool translucent)
 			else state.AlphaFunc(Alpha_GEqual, 0.f);
 			state.SetMaterial(texture, UF_Texture, 0, CLAMP_NONE, NO_TRANSLATION, -1);
 			SetPlaneTextureRotation(state, &plane, texture);
+			// the viewpoint buffer of whichever device this state draws for (the dual-GPU
+			// peer replays these draw lists with its own render state)
+			auto viewpoints = (state.GetOwnerFB() ? state.GetOwnerFB() : screen)->mViewpoints;
 			di->VPUniforms.mViewMatrix.translate(0.0, zshift, 0.0);
-			screen->mViewpoints->SetViewpoint(state, &di->VPUniforms);
+			viewpoints->SetViewpoint(state, &di->VPUniforms);
 			DrawSubsectors(di, state);
 			di->VPUniforms.mViewMatrix.translate(0.0, -zshift, 0.0);
-			screen->mViewpoints->SetViewpoint(state, &di->VPUniforms);
+			viewpoints->SetViewpoint(state, &di->VPUniforms);
 			state.EnableTextureMatrix(false);
 		}
 		state.SetRenderStyle(DefaultRenderStyle());

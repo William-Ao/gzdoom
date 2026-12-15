@@ -240,6 +240,34 @@ void CollectLights(FLevelLocals* Level)
 //
 //-----------------------------------------------------------------------------
 
+//-----------------------------------------------------------------------------
+//
+// dual-GPU: draw the eye the primary just finished again on the peer GPU, from the
+// same draw lists. BeginPeerSceneReplay mirrors the primary's vertex/light/bone buffers
+// onto the peer (the draw lists index into them) and opens a render pass on the peer's
+// eye target; the stock RenderScene/RenderTranslucent then run against the peer's render
+// state. Not replayed yet: portals and the sky (left as the magenta clear colour), the
+// weapon sprite, models, post-processing. vr_peer_draw3d asks for one of these.
+//
+//-----------------------------------------------------------------------------
+
+static void ReplaySceneOnPeer(HWDrawInfo *di, const char *pngPath)
+{
+	auto peer = screen->GetPeerFrameBuffer();
+	if (!peer)
+	{
+		Printf("dual-GPU: no peer device\n");
+		return;
+	}
+	if (!peer->BeginPeerSceneReplay(screen))
+		return;
+	auto &rs = *peer->RenderState();
+	peer->mViewpoints->SetViewpoint(rs, &di->VPUniforms);
+	di->RenderScene(rs);
+	di->RenderTranslucent(rs);
+	peer->EndPeerSceneReplay(pngPath);
+}
+
 sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bounds, float fov, float ratio, float fovratio, bool mainview, bool toscreen)
 {
 	auto& RenderState = *screen->RenderState();
@@ -315,6 +343,14 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 		di->SetupView(RenderState, vp.Pos.X, vp.Pos.Y, vp.Pos.Z, false, false);
 
 		di->ProcessScene(toscreen);
+
+		// the last eye (the right one in stereo modes, the only one otherwise) is the one the
+		// peer will eventually own, so that's the one to replay
+		if (mainview && toscreen && eye_ix == eyeCount - 1 && screen->mPeerSceneRequest.IsNotEmpty())
+		{
+			ReplaySceneOnPeer(di, screen->mPeerSceneRequest.GetChars());
+			screen->mPeerSceneRequest = "";
+		}
 
 		if (mainview)
 		{

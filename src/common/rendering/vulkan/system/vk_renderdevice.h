@@ -64,10 +64,16 @@ public:
 	void SetPeerEyeRenderSize(int width, int height);
 	// peer only: one real textured draw into the peer's render target, read back to prove
 	// it landed - see the .cpp and the vr_peer_drawtest console command.
-	bool DrawPeerTestQuad(FGameTexture *tex);
+	bool DrawPeerTestQuad(FGameTexture *tex, int clampmode);
 	// peer only: re-renders the primary's finished 2D layer for this frame into the peer's
 	// render target and writes it to `pngPath` - see the .cpp and vr_peer_draw2d.
 	bool DrawPeer2D(F2DDrawer *drawer, const char *pngPath);
+	// 3D replay (see the .cpp): DFrameBuffer hooks used by ReplaySceneOnPeer in
+	// hw_entrypoint.cpp, and the readback both replays share
+	DFrameBuffer *GetPeerFrameBuffer() override;
+	bool BeginPeerSceneReplay(DFrameBuffer *from) override;
+	bool EndPeerSceneReplay(const char *pngPath) override;
+	bool WriteSceneTargetToPNG(const char *pngPath, double *covered);
 	// set by vr_peer_draw2d; the primary runs DrawPeer2D at the end of its next frame
 	FString mPeer2DRequest;
 	// the secondary GPU's device, if this machine has one and it built successfully -

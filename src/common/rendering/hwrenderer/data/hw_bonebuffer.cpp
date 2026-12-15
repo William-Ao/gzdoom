@@ -110,3 +110,19 @@ int BoneBuffer::GetBinding(unsigned int index, size_t* pOffset, size_t* pSize)
 	*pSize = mBlockSize * BONE_SIZE;
 	return (index - offset);
 }
+
+// dual-GPU: see FFlatVertexBuffer::MirrorFrom and FLightBuffer::MirrorFrom.
+bool BoneBuffer::MirrorFrom(BoneBuffer &src)
+{
+	if (!mBufferType || !src.mBufferType || mBufferSize != src.mBufferSize)
+		return false;
+	unsigned count = src.mIndex;
+	if (count > mBufferSize) count = mBufferSize;
+	Map();
+	src.Map();
+	memcpy(mBuffer->Memory(), src.mBuffer->Memory(), count * BONE_SIZE);
+	src.Unmap();
+	Unmap();
+	mIndex = count;
+	return true;
+}
