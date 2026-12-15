@@ -130,7 +130,7 @@ struct FPortalSceneState
 
 	void StartFrame();
 	bool RenderFirstSkyPortal(int recursion, HWDrawInfo *outer_di, FRenderState &state);
-	void EndFrame(HWDrawInfo *outer_di, FRenderState &state, bool render = true);
+	void EndFrame(HWDrawInfo *outer_di, FRenderState &state);
 	void RenderPortal(HWPortal *p, FRenderState &state, bool usestencil, HWDrawInfo *outer_di);
 };
 
@@ -357,7 +357,6 @@ public:
 struct HWSkyPortal : public HWPortal
 {
 	HWSkyInfo * origin;
-	FSkyVertexBuffer *vertexBuffer;
 	friend struct HWEEHorizonPortal;
 
 protected:
@@ -370,11 +369,10 @@ protected:
 public:
 
 
-	HWSkyPortal(FSkyVertexBuffer *vertexbuffer, FPortalSceneState *state, HWSkyInfo *  pt, bool local = false)
+	HWSkyPortal(FPortalSceneState *state, HWSkyInfo *  pt, bool local = false)
 		: HWPortal(state, local)
 	{
 		origin = pt;
-		vertexBuffer = vertexbuffer;
 	}
 
 };

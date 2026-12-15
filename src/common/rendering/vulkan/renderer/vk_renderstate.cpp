@@ -50,11 +50,8 @@ VkRenderState::VkRenderState(VulkanRenderDevice* fb) : fb(fb), mStreamBufferWrit
 
 void VkRenderState::ClearScreen()
 {
-	// still screen->/SCREENWIDTH/SCREENHEIGHT (the primary's window), not fb-> - this is
-	// about clearing to the visible window's size, which isn't a concept an offscreen peer
-	// has an equivalent of yet. the other screen-> reads in this file were just this
-	// instance's own device state under the wrong name; this one is genuinely primary-only.
-	screen->mViewpoints->Set2D(*this, SCREENWIDTH, SCREENHEIGHT);
+	// The peer mirrors the primary's fullscreen quad, but owns its uniform buffer.
+	fb->mViewpoints->Set2D(*this, SCREENWIDTH, SCREENHEIGHT);
 	SetColor(0, 0, 0);
 	Apply(DT_TriangleStrip);
 	mCommandBuffer->draw(4, 1, FFlatVertexBuffer::FULLSCREEN_INDEX, 0);

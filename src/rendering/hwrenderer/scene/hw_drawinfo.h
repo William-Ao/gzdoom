@@ -135,6 +135,8 @@ struct HWDrawInfo
 	bool isStealthVision() const { return !!(FullbrightFlags & StealthVision); }
     
 	HWDrawList drawlists[GLDL_TYPES];
+	class DFrameBuffer *sceneFB;
+	static DFrameBuffer *SceneFB();
 	int vpIndex;
 	ELightMode lightmode;
 

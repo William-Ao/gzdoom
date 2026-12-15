@@ -553,7 +553,7 @@ void HWWall::SetupLights(HWDrawInfo*di, FDynLightData &lightdata, FLightBuffer* 
 		}
 	}
 
-	dynlightindex = (lights ? lights : screen->mLights)->UploadLights(lightdata);
+	dynlightindex = (lights ? lights : HWDrawInfo::SceneFB()->mLights)->UploadLights(lightdata);
 }
 
 
@@ -754,7 +754,7 @@ void HWWall::PutPortal(HWWallDispatcher *di, int ptype, int plane)
 			portal = ddi->FindPortal(sky);
 			if (!portal)
 			{
-				portal = new HWSkyPortal(screen->mSkyData, &portalState, sky);
+				portal = new HWSkyPortal(&portalState, sky);
 				ddi->Portals.Push(portal);
 			}
 			portal->AddLine(this);

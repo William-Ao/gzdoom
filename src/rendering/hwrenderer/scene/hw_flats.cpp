@@ -189,7 +189,7 @@ void HWFlat::SetupLights(HWDrawInfo *di, FDynLightData &lightdata, int portalgro
 		}
 	}
 
-	dynlightindex = (lights ? lights : screen->mLights)->UploadLights(lightdata);
+	dynlightindex = (lights ? lights : HWDrawInfo::SceneFB()->mLights)->UploadLights(lightdata);
 }
 
 //==========================================================================
@@ -452,7 +452,7 @@ void HWFlat::Process(HWDrawInfo *di, sector_t * model, int whichplane, bool fog)
 	z = plane.plane.ZatPoint(0.f, 0.f);
 	if (sector->special == GLSector_Skybox)
 	{
-		auto vert = screen->mVertexData->AllocVertices(4);
+		auto vert = HWDrawInfo::SceneFB()->mVertexData->AllocVertices(4);
 		CreateSkyboxVertices(vert.first);
 		iboindex = vert.second;
 	}

@@ -245,12 +245,9 @@ void CollectLights(FLevelLocals* Level)
 
 //-----------------------------------------------------------------------------
 //
-// dual-GPU: draw the last eye on the peer, either alone or after the primary, from the
-// same draw lists. BeginPeerSceneReplay mirrors the primary's vertex/light/bone buffers
-// onto the peer (the draw lists index into them) and opens a render pass on the peer's
-// eye target; the stock RenderScene/RenderTranslucent then run against the peer's render
-// state. Not replayed yet: portals and the sky (left as the magenta clear colour), the
-// weapon sprite, models, post-processing. vr_peer_draw3d asks for one of these.
+// Finish a split eye drawn by DrawScene, or render a diagnostic capture after
+// the primary has consumed the eye's portals.
+// Weapon sprites, models and post-processing are still primary-only.
 //
 //-----------------------------------------------------------------------------
 
@@ -264,10 +261,20 @@ static void ReplaySceneOnPeer(HWDrawInfo *di, const char *pngPath, bool started)
 	}
 	if (!started && !peer->BeginPeerSceneReplay(screen))
 		return;
-	auto &rs = *peer->RenderState();
-	peer->mViewpoints->SetViewpoint(rs, &di->VPUniforms);
-	di->RenderScene(rs);
-	di->RenderTranslucent(rs);
+	if (!started)
+	{
+		// A non-split capture follows the primary's destructive portal traversal.
+		// Build independent lists on the peer, without preparing player sprites.
+		auto capture = HWDrawInfo::StartDrawInfo(di->Level, nullptr, di->Viewpoint, &di->VPUniforms);
+		capture->sceneFB = peer;
+		capture->ProjectionMatrix2 = di->ProjectionMatrix2;
+		capture->FullbrightFlags = di->FullbrightFlags;
+		capture->in_area = di->in_area;
+		capture->lightmode = di->lightmode;
+		capture->vpIndex = peer->mViewpoints->SetViewpoint(*peer->RenderState(), &capture->VPUniforms);
+		capture->ProcessScene(false);
+		capture->EndDrawInfo();
+	}
 	if (vr_peer_stats) peer->EndSceneTiming(started);
 	peer->EndPeerSceneReplay(pngPath);
 }

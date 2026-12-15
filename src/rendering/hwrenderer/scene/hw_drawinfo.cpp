@@ -119,6 +119,7 @@ HWDrawInfo *HWDrawInfo::StartDrawInfo(FLevelLocals *lev, HWDrawInfo *parent, FRe
 {
 	HWDrawInfo *di = di_list.GetNew();
 	di->Level = lev;
+	di->sceneFB = parent ? parent->sceneFB : screen;
 	di->StartScene(parentvp, uniforms);
 	return di;
 }
@@ -134,6 +135,12 @@ static Clipper staticClipper;		// Since all scenes are processed sequentially we
 static Clipper staticVClipper;		// Another clipper to clip vertically (used if (VPSF_ALLOWOUTOFBOUNDS & camera->viewpos->Flags)).
 static Clipper staticRClipper;		// Another clipper for radar (doesn't actually clip. Changes SSECMF_DRAWN setting).
 static HWDrawInfo * gl_drawinfo;	// This is a linked list of all active DrawInfos and needed to free the memory arena after the last one goes out of scope.
+
+// Geometry builders without a render state use the active draw-info stack.
+DFrameBuffer *HWDrawInfo::SceneFB()
+{
+	return gl_drawinfo ? gl_drawinfo->sceneFB : screen;
+}
 
 void HWDrawInfo::StartScene(FRenderViewpoint &parentvp, HWViewpointUniforms *uniforms)
 {
@@ -440,7 +447,7 @@ void HWDrawInfo::SetupView(FRenderState &state, float vx, float vy, float vz, bo
 	SetViewMatrix(vp.HWAngles, vx, vy, vz, mirror, planemirror);
 	SetCameraPos(vp.Pos);
 	VPUniforms.CalcDependencies();
-	vpIndex = screen->mViewpoints->SetViewpoint(state, &VPUniforms);
+	vpIndex = sceneFB->mViewpoints->SetViewpoint(state, &VPUniforms);
 }
 
 //-----------------------------------------------------------------------------
@@ -499,9 +506,9 @@ void HWDrawInfo::CreateScene(bool drawpsprites)
 	ProcessAll.Clock();
 
 	// clip the scene and fill the drawlists
-	screen->mVertexData->Map();
-	screen->mLights->Map();
-	screen->mBones->Map();
+	sceneFB->mVertexData->Map();
+	sceneFB->mLights->Map();
+	sceneFB->mBones->Map();
 
 	RenderBSP(Level->HeadNode(), drawpsprites);
 
@@ -513,9 +520,9 @@ void HWDrawInfo::CreateScene(bool drawpsprites)
 	HandleHackedSubsectors();	// open sector hacks for deep water
 	PrepareUnhandledMissingTextures();
 	DispatchRenderHacks();
-	screen->mLights->Unmap();
-	screen->mBones->Unmap();
-	screen->mVertexData->Unmap();
+	sceneFB->mLights->Unmap();
+	sceneFB->mBones->Unmap();
+	sceneFB->mVertexData->Unmap();
 
 	ProcessAll.Unclock();
 
@@ -627,8 +634,8 @@ void HWDrawInfo::RenderPortal(HWPortal *p, FRenderState &state, bool usestencil)
 	state.SetLightIndex(-1);
 	gp->DrawContents(new_di, state);
 	new_di->EndDrawInfo();
-	state.SetVertexBuffer(screen->mVertexData);
-	screen->mViewpoints->Bind(state, vpIndex);
+	state.SetVertexBuffer(sceneFB->mVertexData);
+	sceneFB->mViewpoints->Bind(state, vpIndex);
 	gp->RemoveStencil(this, state, usestencil);
 
 }
@@ -1035,15 +1042,15 @@ bool HWDrawInfo::DrawScene(int drawmode, bool peerOnly)
 	{
 		CreateScene(false);
 	}
-	auto& RenderState = *screen->RenderState();
-
-	// mirror after CreateScene, while we can still fall back to the full primary draw
-	if (peerOnly && screen->GetPeerFrameBuffer()->BeginPeerSceneReplay(screen))
+	// Switch only after mirroring succeeds. Child portals inherit this device.
+	bool split = peerOnly && screen->GetPeerFrameBuffer()->BeginPeerSceneReplay(screen);
+	int primaryVP = vpIndex;
+	if (split)
 	{
-		// release the portals and balance StartFrame without building their contents
-		portalState.EndFrame(this, RenderState, false);
-		return true;
+		sceneFB = screen->GetPeerFrameBuffer();
+		vpIndex = sceneFB->mViewpoints->SetViewpoint(*sceneFB->RenderState(), &VPUniforms);
 	}
+	auto& RenderState = *sceneFB->RenderState();
 	RenderState.SetDepthMask(true);
 	if (!gl_no_skyclear) portalState.RenderFirstSkyPortal(recursion, this, RenderState);
 
@@ -1061,7 +1068,12 @@ bool HWDrawInfo::DrawScene(int drawmode, bool peerOnly)
 	portalState.EndFrame(this, RenderState);
 	recursion--;
 	RenderTranslucent(RenderState);
-	return false;
+	if (split)
+	{
+		sceneFB = screen;
+		vpIndex = primaryVP;
+	}
+	return split;
 }
 
 

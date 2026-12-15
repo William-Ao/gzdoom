@@ -81,7 +81,7 @@ public:
 
 public:
 
-	FSkyVertexBuffer();
+	explicit FSkyVertexBuffer(class DFrameBuffer *fb = nullptr);
 	~FSkyVertexBuffer();
 	void SetupMatrices(FGameTexture *tex, float x_offset, float y_offset, bool mirror, int mode, VSMatrix &modelmatrix, VSMatrix &textureMatrix, bool tiled, float xscale = 0, float vertscale = 0);
 	std::pair<IVertexBuffer *, IIndexBuffer *> GetBufferObjects() const

@@ -27,6 +27,7 @@
 #include "flatvertices.h"
 #include "earcut.hpp"
 #include "v_video.h"
+#include "hwrenderer/scene/hw_drawinfo.h"
 
 //=============================================================================
 //
@@ -431,6 +432,15 @@ static void UpdatePlaneVertices(FFlatVertexBuffer *fvb, sector_t* sec, int plane
 	}
 	
 	++fvb->planeRevision;
+	// A moving plane may first become visible inside a portal after the mirror.
+	// Keep the primary's height cache authoritative and copy only that plane.
+	auto target = HWDrawInfo::SceneFB()->mVertexData;
+	if (target != fvb)
+	{
+		memcpy(target->GetBuffer(startvt), fvb->GetBuffer(startvt), countvt * sizeof(FFlatVertex));
+		target->mVertexBuffer->Upload(startvt * sizeof(FFlatVertex), countvt * sizeof(FFlatVertex));
+		target->planeRevision = fvb->planeRevision;
+	}
 	fvb->mVertexBuffer->Upload(startvt * sizeof(FFlatVertex), countvt * sizeof(FFlatVertex));
 }
 

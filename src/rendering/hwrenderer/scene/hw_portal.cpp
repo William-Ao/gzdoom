@@ -81,7 +81,7 @@ FPortalSceneState portalState;
 //
 //-----------------------------------------------------------------------------
 
-void FPortalSceneState::EndFrame(HWDrawInfo *di, FRenderState &state, bool render)
+void FPortalSceneState::EndFrame(HWDrawInfo *di, FRenderState &state)
 {
 	HWPortal * p;
 
@@ -97,7 +97,7 @@ void FPortalSceneState::EndFrame(HWDrawInfo *di, FRenderState &state, bool rende
 		{
 			Printf("%sProcessing %s, depth = %d\n", indent.GetChars(), p->GetName(), renderdepth);
 		}
-		if (render && p->lines.Size() > 0)
+		if (p->lines.Size() > 0)
 		{
 			RenderPortal(p, state, true, di);
 		}
@@ -199,10 +199,10 @@ void HWPortal::DrawPortalStencil(FRenderState &state, int pass)
 
 		if (NeedCap() && lines.Size() > 1 && planesused != 0)
 		{
-			screen->mVertexData->Map();
+			HWDrawInfo::SceneFB()->mVertexData->Map();
 			if (planesused & (1 << sector_t::floor))
 			{
-				auto verts = screen->mVertexData->AllocVertices(4);
+				auto verts = HWDrawInfo::SceneFB()->mVertexData->AllocVertices(4);
 				auto ptr = verts.first;
 				ptr[0].Set((float)boundingBox.left, -32767.f, (float)boundingBox.top, 0, 0);
 				ptr[1].Set((float)boundingBox.right, -32767.f, (float)boundingBox.top, 0, 0);
@@ -212,7 +212,7 @@ void HWPortal::DrawPortalStencil(FRenderState &state, int pass)
 			}
 			if (planesused & (1 << sector_t::ceiling))
 			{
-				auto verts = screen->mVertexData->AllocVertices(4);
+				auto verts = HWDrawInfo::SceneFB()->mVertexData->AllocVertices(4);
 				auto ptr = verts.first;
 				ptr[0].Set((float)boundingBox.left, 32767.f, (float)boundingBox.top, 0, 0);
 				ptr[1].Set((float)boundingBox.right, 32767.f, (float)boundingBox.top, 0, 0);
@@ -220,7 +220,7 @@ void HWPortal::DrawPortalStencil(FRenderState &state, int pass)
 				ptr[3].Set((float)boundingBox.right, 32767.f, (float)boundingBox.bottom, 0, 0);
 				mTopCap = verts.second;
 			}
-			screen->mVertexData->Unmap();
+			HWDrawInfo::SceneFB()->mVertexData->Unmap();
 		}
 
 	}
@@ -304,7 +304,7 @@ void HWPortal::SetupStencil(HWDrawInfo *di, FRenderState &state, bool usestencil
 			state.EnableDepthTest(false);
 			state.SetDepthMask(false);							// don't write to Z-buffer!
 		}
-		screen->stencilValue++;
+		HWDrawInfo::SceneFB()->stencilValue++;
 		
 		
 	}
@@ -368,7 +368,7 @@ void HWPortal::RemoveStencil(HWDrawInfo *di, FRenderState &state, bool usestenci
 		state.EnableTexture(true);
 		state.SetEffect(EFF_NONE);
 		state.SetColorMask(true);
-		screen->stencilValue--;
+		HWDrawInfo::SceneFB()->stencilValue--;
 		
 		// restore old stencil op.
 		state.SetStencil(0, SOP_Keep);
@@ -979,7 +979,7 @@ HWHorizonPortal::HWHorizonPortal(FPortalSceneState *s, HWHorizonInfo * pt, FRend
 
 	// Draw to some far away boundary
 	// This is not drawn as larger strips because it causes visual glitches.
-	auto verts = screen->mVertexData->AllocVertices(1024 + 10);
+	auto verts = HWDrawInfo::SceneFB()->mVertexData->AllocVertices(1024 + 10);
 	auto ptr = verts.first;
 	for (int xx = -32768; xx < 32768; xx += 4096)
 	{
@@ -1110,7 +1110,7 @@ void HWEEHorizonPortal::DrawContents(HWDrawInfo *di, FRenderState &state)
 	{
 		HWSkyInfo skyinfo;
 		skyinfo.init(di, sector, sector_t::ceiling, sector->skytransfer, 0);
-		HWSkyPortal sky(screen->mSkyData, mState, &skyinfo, true);
+		HWSkyPortal sky(mState, &skyinfo, true);
 		sky.DrawContents(di, state);
 	}
 	if (sector->GetTexture(sector_t::ceiling) != skyflatnum)

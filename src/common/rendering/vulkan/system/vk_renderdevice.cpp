@@ -348,6 +348,7 @@ void VulkanRenderDevice::InitializePeerResources()
 	// same "used to be screen-> only, fixed" story as the three buffers above. must come
 	// after mRenderPassManager - SetFormat() below calls fb->GetRenderPassManager().
 	mVertexData = new FFlatVertexBuffer(this, 1, 1);
+	mSkyData = new FSkyVertexBuffer(this);
 
 	// constructed but not BeginFrame()'d yet - that allocates the scene color/depth images
 	// and needs the per-eye size, which only exists once an OpenXR session has started (see
@@ -621,14 +622,9 @@ DFrameBuffer *VulkanRenderDevice::GetPeerFrameBuffer()
 	return mPeerDevice.get();
 }
 
-// The 3D half of the dual-GPU replay. The primary has just drawn one eye's scene; its draw
-// lists (HWDrawInfo) are still alive and carry raw indices into the primary's flat vertex,
-// light and bone buffers. Mirroring those buffers here makes every index valid on the peer,
-// so the stock RenderScene/RenderTranslucent can run again against this device's render
-// state (ReplaySceneOnPeer in hw_entrypoint.cpp). Draw-time allocations (wall lights,
-// sprite vertices) go to this device's buffers on their own, via FRenderState's owner.
-// Opens the render pass on the eye target, cleared to magenta so anything the replay
-// doesn't cover (sky, portals: not replayed yet) shows up.
+// Mirror the primary's buffers so the split eye's draw lists and portal lines
+// retain valid indices. Nested scenes allocate past the mirrored range.
+// Clear to magenta to expose any gaps in scene coverage.
 bool VulkanRenderDevice::BeginPeerSceneReplay(DFrameBuffer *from)
 {
 	if (!mIsPeerDevice || !from)

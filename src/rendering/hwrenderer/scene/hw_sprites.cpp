@@ -611,7 +611,7 @@ inline void HWSprite::PutSprite(HWDrawInfo *di, bool translucent)
 	if (modelframe && !modelframe->isVoxel && !(modelframeflags & MDL_NOPERPIXELLIGHTING) && RenderStyle.BlendOp != STYLEOP_Shadow && gl_light_sprites && di->Level->HasDynamicLights && !di->isFullbrightScene() && !fullbright)
 	{
 		hw_GetDynModelLight(actor, lightdata);
-		dynlightindex = screen->mLights->UploadLights(lightdata);
+		dynlightindex = HWDrawInfo::SceneFB()->mLights->UploadLights(lightdata);
 	}
 	else
 		dynlightindex = -1;
@@ -636,7 +636,7 @@ void HWSprite::CreateVertices(HWDrawInfo *di, FFlatVertexBuffer* vbuf)
 	{
 		FVector3 v[4];
 		polyoffset = CalculateVertices(di, v, &di->Viewpoint.Pos);
-		auto vert = (vbuf ? vbuf : screen->mVertexData)->AllocVertices(4);
+		auto vert = (vbuf ? vbuf : HWDrawInfo::SceneFB()->mVertexData)->AllocVertices(4);
 		auto vp = vert.first;
 		vertexindex = vert.second;
 
